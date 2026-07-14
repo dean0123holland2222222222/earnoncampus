@@ -1,0 +1,78 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { api, setAuthToken } from './api'
+
+const TOKEN_KEY = 'tenga_token'
+const AuthContext = createContext(null)
+
+export function AuthProvider({ children }) {
+  const [seller, setSeller] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  // Restore a saved session on launch.
+  useEffect(() => {
+    (async () => {
+      try {
+        const token = await AsyncStorage.getItem(TOKEN_KEY)
+        if (token) {
+          setAuthToken(token)
+          const { seller } = await api('/me', { auth: true })
+          setSeller(seller)
+        }
+      } catch {
+        await AsyncStorage.removeItem(TOKEN_KEY)
+        setAuthToken(null)
+      } finally {
+        setLoading(false)
+      }
+    })()
+  }, [])
+
+  async function persist(token, seller) {
+    await AsyncStorage.setItem(TOKEN_KEY, token)
+    setAuthToken(token)
+    setSeller(seller)
+  }
+
+  async function login(email, password) {
+    const { token, seller } = await api('/auth/login', { method: 'POST', body: { email, password } })
+    await persist(token, seller)
+  }
+
+  async function register(businessName, email, password) {
+    const { token, seller } = await api('/auth/register', { method: 'POST', body: { businessName, email, password } })
+    await persist(token, seller)
+  }
+
+  async function logout() {
+    await AsyncStorage.removeItem(TOKEN_KEY)
+    setAuthToken(null)
+    setSeller(null)
+  }
+
+  // Request a reset code (no session needed).
+  async function forgotPassword(email) {
+    return api('/auth/forgot-password', { method: 'POST', body: { email } })
+  }
+
+  // Submit code + new password; on success the server logs us straight in.
+  async function resetPassword(email, code, newPassword) {
+    const { token, seller } = await api('/auth/reset-password', { method: 'POST', body: { email, code, newPassword } })
+    await persist(token, seller)
+  }
+
+  async function refresh() {
+    try {
+      const { seller } = await api('/me', { auth: true })
+      setSeller(seller)
+    } catch { /* ignore */ }
+  }
+
+  return (
+    <AuthContext.Provider value={{ seller, loading, login, register, logout, refresh, setSeller, forgotPassword, resetPassword }}>
+      {children}
+    </AuthContext.Provider>
+  )
+}
+
+export const useAuth = () => useContext(AuthContext)

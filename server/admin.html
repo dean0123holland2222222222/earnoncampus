@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tenga Admin</title>
+<style>
+  :root { --orange:#ea580c; --dark:#1c1917; --muted:#78716c; --border:#e7e5e4; --bg:#fafaf9; --green:#16a34a; --red:#dc2626; --soft:#fff7ed; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--dark); }
+  header { background:var(--orange); color:#fff; padding:16px 20px; display:flex; align-items:center; justify-content:space-between; }
+  header h1 { font-size:20px; margin:0; }
+  header button { background:rgba(255,255,255,.2); color:#fff; border:none; padding:8px 12px; border-radius:999px; font-weight:600; cursor:pointer; }
+  main { max-width:760px; margin:0 auto; padding:16px; }
+  .gate { max-width:380px; margin:60px auto; background:#fff; border:1px solid var(--border); border-radius:16px; padding:24px; }
+  .gate h2 { margin-top:0; }
+  input { width:100%; padding:12px 14px; border:1px solid var(--border); border-radius:10px; font-size:16px; }
+  .btn { background:var(--orange); color:#fff; border:none; padding:11px 16px; border-radius:999px; font-weight:700; cursor:pointer; font-size:14px; }
+  .btn.green { background:var(--green); } .btn.red { background:var(--red); } .btn.ghost { background:#fff; color:var(--dark); border:1px solid var(--border); }
+  .nav { display:flex; gap:8px; margin-bottom:14px; }
+  .nav button { flex:1; padding:10px; border-radius:999px; border:1px solid var(--border); background:#fff; font-weight:700; cursor:pointer; color:var(--muted); }
+  .nav button.active { background:var(--dark); color:#fff; border-color:var(--dark); }
+  .summary { display:flex; gap:10px; margin-bottom:14px; }
+  .tile { flex:1; background:#fff; border:1px solid var(--border); border-radius:14px; padding:14px; }
+  .tile .n { font-size:22px; font-weight:800; }
+  .tile .l { color:var(--muted); font-size:12px; }
+  .card { background:#fff; border:1px solid var(--border); border-radius:16px; padding:16px; margin-bottom:12px; }
+  .row { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .name { font-weight:700; font-size:16px; }
+  .meta { color:var(--muted); font-size:13px; margin-top:2px; }
+  .badge { font-size:11px; font-weight:800; padding:4px 9px; border-radius:999px; white-space:nowrap; }
+  .badge.on { background:#dcfce7; color:#15803d; } .badge.off { background:#fee2e2; color:#b91c1c; }
+  .badge.paid { background:#dcfce7; color:#15803d; } .badge.pending { background:#fef3c7; color:#b45309; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .err { color:var(--red); margin-top:10px; }
+  .empty { text-align:center; color:var(--muted); padding:40px; }
+  a.btn { text-decoration:none; display:inline-block; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const KEY = 'tenga_admin_key';
+let key = localStorage.getItem(KEY) || '';
+let view = 'sellers';
+let sellersCache = [];
+let query = '';
+
+async function api(path, opts={}) {
+  const res = await fetch(path, { ...opts, headers: { 'Content-Type':'application/json', 'x-admin-key': key, ...(opts.headers||{}) } });
+  const data = await res.json().catch(()=>({}));
+  if (!res.ok) throw new Error(data.error || ('Error ' + res.status));
+  return data;
+}
+const money = (n) => '$' + Number(n||0).toFixed(2);
+const daysLeft = (ts) => ts ? Math.max(0, Math.ceil((ts - Date.now())/86400000)) : 0;
+const when = (ts) => ts ? new Date(ts).toLocaleString() : '';
+function esc(s){ return String(s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const app = () => document.getElementById('app');
+
+function renderGate(msg) {
+  app().innerHTML = '<div class="gate"><h2>Tenga Admin</h2><p style="color:#78716c">Enter your admin key to manage the platform.</p>'
+    + '<input id="k" type="password" placeholder="Admin key" /><div style="height:12px"></div>'
+    + '<button class="btn" id="go" style="width:100%">Open</button>' + (msg?'<div class="err">'+esc(msg)+'</div>':'') + '</div>';
+  document.getElementById('k').value = key;
+  const go = () => { key = document.getElementById('k').value.trim(); localStorage.setItem(KEY, key); boot(); };
+  document.getElementById('go').onclick = go;
+  document.getElementById('k').addEventListener('keydown', e=>{ if(e.key==='Enter') go(); });
+}
+
+function chrome(inner) {
+  return '<header><h1>🛒 Tenga Admin</h1><button id="out">Log out</button></header>'
+    + '<main><div class="nav"><button data-v="sellers" class="'+(view==='sellers'?'active':'')+'">Sellers</button>'
+    + '<button data-v="orders" class="'+(view==='orders'?'active':'')+'">Orders</button></div>' + inner + '</main>';
+}
+function wire() {
+  document.getElementById('out').onclick = () => { localStorage.removeItem(KEY); key=''; renderGate(); };
+  document.querySelectorAll('.nav button').forEach(b => b.onclick = () => { view=b.dataset.v; boot(); });
+}
+
+async function boot() {
+  try { view==='orders' ? await renderOrders() : await renderSellers(); }
+  catch (e) { renderGate(e.message); }
+}
+
+async function renderSellers() {
+  const { sellers } = await api('/api/admin/sellers');
+  sellersCache = sellers;
+  const active = sellers.filter(s=>s.live).length;
+  const summary = '<div class="summary"><div class="tile"><div class="n">'+sellers.length+'</div><div class="l">Sellers</div></div>'
+    + '<div class="tile"><div class="n">'+active+'</div><div class="l">Active now</div></div>'
+    + '<div class="tile"><div class="n">'+money(active*5)+'</div><div class="l">Subs / mo (est.)</div></div></div>';
+  app().innerHTML = chrome(summary + '<input id="q" placeholder="Search shops or email…" value="'+esc(query)+'" /><div style="height:12px"></div><div id="list"></div>');
+  wire();
+  const q = document.getElementById('q');
+  q.oninput = () => { query = q.value; drawSellers(); q.focus(); };
+  drawSellers();
+}
+
+function drawSellers() {
+  const ql = query.trim().toLowerCase();
+  const rows = sellersCache.filter(s => !ql || (s.businessName||'').toLowerCase().includes(ql) || (s.email||'').toLowerCase().includes(ql));
+  const list = document.getElementById('list');
+  if (!rows.length) { list.innerHTML = '<div class="empty">No matching sellers.</div>'; return; }
+  list.innerHTML = rows.map(s => {
+    const status = s.live ? '<span class="badge on">ACTIVE · '+daysLeft(s.planExpiresAt)+'d</span>' : '<span class="badge off">INACTIVE</span>';
+    const wa = s.whatsapp ? '<a class="btn ghost" href="https://wa.me/'+encodeURIComponent(s.whatsapp)+'" target="_blank">💬 Message</a>' : '';
+    return '<div class="card"><div class="row"><div><div class="name">'+esc(s.businessName)+'</div>'
+      + '<div class="meta">'+esc(s.email)+'</div>'
+      + '<div class="meta">'+esc(s.category)+' · '+s.productCount+' item(s)'+(s.ecocashNumber?(' · EcoCash '+esc(s.ecocashNumber)):'')+'</div></div>'+status+'</div>'
+      + '<div class="actions">'
+      + '<button class="btn green" data-a="extend" data-m="1" data-e="'+esc(s.email)+'">Activate +1 month</button>'
+      + '<button class="btn ghost" data-a="extend" data-m="3" data-e="'+esc(s.email)+'">+3 months</button>'
+      + '<button class="btn red" data-a="suspend" data-e="'+esc(s.email)+'">Suspend</button>'
+      + wa + '</div></div>';
+  }).join('');
+  list.querySelectorAll('button[data-a]').forEach(b => b.onclick = () => {
+    const email = b.dataset.e;
+    if (b.dataset.a === 'suspend') { if(!confirm('Suspend '+email+'? Their shop hides immediately.')) return; act('/api/admin/suspend',{email}); }
+    else act('/api/admin/extend',{email, months:Number(b.dataset.m)});
+  });
+}
+
+async function renderOrders() {
+  const { orders, count, gmvAll, gmvPaid } = await api('/api/admin/orders');
+  const summary = '<div class="summary"><div class="tile"><div class="n">'+count+'</div><div class="l">Orders</div></div>'
+    + '<div class="tile"><div class="n">'+money(gmvPaid)+'</div><div class="l">Paid GMV</div></div>'
+    + '<div class="tile"><div class="n">'+money(gmvAll)+'</div><div class="l">Total GMV</div></div></div>';
+  const list = orders.length ? orders.map(o => {
+    const badge = o.status==='paid' ? '<span class="badge paid">PAID</span>' : '<span class="badge pending">PENDING</span>';
+    return '<div class="card"><div class="row"><div><div class="name">'+esc(o.shop)+' · '+money(o.total)+'</div>'
+      + '<div class="meta">'+esc(o.items)+'</div>'
+      + '<div class="meta">'+esc(o.customer)+' · '+esc(when(o.createdAt))+'</div></div>'+badge+'</div></div>';
+  }).join('') : '<div class="empty">No orders yet.</div>';
+  app().innerHTML = chrome(summary + list);
+  wire();
+}
+
+async function act(path, body) {
+  try { await api(path, { method:'POST', body: JSON.stringify(body) }); renderSellers(); }
+  catch (e) { alert(e.message); }
+}
+
+if (key) boot(); else renderGate();
+</script>
+</body>
+</html>

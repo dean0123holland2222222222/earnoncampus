@@ -1,0 +1,83 @@
+import { Low } from 'lowdb'
+import { JSONFile } from 'lowdb/node'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const defaultData = { sellers: [], products: [], orders: [] }
+
+// We keep the whole dataset as one in-memory JSON document (simple, fast for a
+// small marketplace) and persist it through a lowdb adapter:
+//   • production  → a single JSONB row in Postgres (durable, free on Neon)
+//   • local dev   → data/db.json on disk
+// The rest of the app is unchanged — only *where* the blob is saved differs.
+
+// Adapter that stores the lowdb document as one row in Postgres.
+class PostgresAdapter {
+  constructor(connectionString) {
+    // pg is imported lazily so local dev doesn't require it.
+    this.ready = (async () => {
+      const { default: pg } = await import('pg')
+      this.pool = new pg.Pool({ connectionString, ssl: { rejectUnauthorized: false } })
+      await this.pool.query('CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb)')
+    })()
+  }
+  async read() {
+    await this.ready
+    const r = await this.pool.query('SELECT data FROM app_state WHERE id = 1')
+    return r.rows[0]?.data ?? null
+  }
+  async write(data) {
+    await this.ready
+    await this.pool.query(
+      'INSERT INTO app_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
+      [data]
+    )
+  }
+}
+
+let adapter
+if (process.env.DATABASE_URL) {
+  adapter = new PostgresAdapter(process.env.DATABASE_URL)
+} else {
+  const dataDir = path.join(__dirname, '..', 'data')
+  fs.mkdirSync(dataDir, { recursive: true })
+  adapter = new JSONFile(path.join(dataDir, 'db.json'))
+}
+
+export const db = new Low(adapter, defaultData)
+await db.read()
+if (!db.data) db.data = defaultData
+await db.write() // ensure the row/file exists
+
+export async function save() {
+  await db.write()
+}
+
+// ── tiny query helpers ──────────────────────────────────────────────
+export const sellers = () => db.data.sellers
+export const products = () => db.data.products
+export const orders = () => db.data.orders
+
+export const findSellerByEmail = (email) =>
+  db.data.sellers.find((s) => s.email.toLowerCase() === String(email).toLowerCase())
+
+export const findSellerBySlug = (slug) =>
+  db.data.sellers.find((s) => s.slug === slug)
+
+export const findSellerById = (id) =>
+  db.data.sellers.find((s) => s.id === id)
+
+export const productsForSeller = (sellerId) =>
+  db.data.products.filter((p) => p.sellerId === sellerId)
+
+export const ordersForSeller = (sellerId) =>
+  db.data.orders.filter((o) => o.sellerId === sellerId).sort((a, b) => b.createdAt - a.createdAt)
+
+// A store is "live" (publicly visible + can take orders) while its plan is active
+// or it's still inside the free trial window.
+export function isStoreLive(seller) {
+  if (!seller) return false
+  return seller.planExpiresAt && seller.planExpiresAt > Date.now()
+}

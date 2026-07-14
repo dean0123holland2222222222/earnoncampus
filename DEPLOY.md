@@ -1,0 +1,75 @@
+# Tenga — Deploy to real users (strictly-free stack)
+
+This takes the app from "works on my WiFi" to "anyone can install and use it."
+Everything here is free. You'll create a few accounts; I've built the code to use them.
+
+**The stack:** Neon (Postgres, data) · Cloudinary (product photos) · Render (backend hosting) · EAS (app build) · Google Play (distribution).
+
+---
+
+## Step 1 — Database (Neon, free)
+1. Sign up at **neon.tech** → create a project (any name, pick a region near Zimbabwe, e.g. EU).
+2. Copy the **connection string** (looks like `postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require`).
+3. Keep it — it becomes the `DATABASE_URL` env var in Step 4.
+
+## Step 2 — Photo storage (Cloudinary, free)
+1. Sign up at **cloudinary.com** (free tier is generous).
+2. On the dashboard, find your **API Environment variable** — it looks like
+   `CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>`.
+3. Keep that value — it becomes the `CLOUDINARY_URL` env var in Step 4.
+
+## Step 3 — Deploy the backend (Render, free)
+1. Push this repo to GitHub (the `tenga` folder, including `server/`).
+2. On **render.com** → New → **Web Service** → connect the repo.
+   - **Root directory:** (repo root, where `package.json` is)
+   - **Build command:** `npm install`
+   - **Start command:** `npm start`
+   - **Instance type:** Free
+3. Add the environment variables (Step 4) and deploy. Render gives you a public URL
+   like `https://tenga-backend.onrender.com`.
+
+## Step 4 — Environment variables (set on Render)
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | from Neon (Step 1) |
+| `CLOUDINARY_URL` | from Cloudinary (Step 2) |
+| `JWT_SECRET` | a long random string (e.g. run `openssl rand -hex 32`) |
+| `PUBLIC_BASE_URL` | your Render URL, e.g. `https://tenga-backend.onrender.com` |
+| `NODE_ENV` | `production` |
+| `OPERATOR_PAYNOW_INTEGRATION_ID` / `_KEY` / `_AUTH_EMAIL` | your Paynow creds (for seller subscriptions) — optional at first |
+| `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails |
+
+> Render free tier sleeps after ~15 min idle (first request then takes ~30s to wake).
+> Fine for a pilot; upgrade later if it matters.
+
+## Step 5 — Point the app at the live backend
+In `mobile/src/config.js`, set:
+```js
+const PROD_API_URL = 'https://tenga-backend.onrender.com' // your Render URL
+```
+(no `/api` — the code adds it).
+
+## Step 6 — Build the app (EAS)
+```bash
+npm install -g eas-cli
+cd mobile
+eas login                     # free expo.dev account
+eas init                      # creates the EAS project + project ID
+eas build -p android --profile preview     # → installable APK to share
+```
+Download the APK from the link EAS prints. WhatsApp it to your first users — they
+install it directly (they may need to allow "install from unknown sources").
+
+## Step 7 — Google Play (when the APK pilot looks good)
+1. Create a **Google Play Developer account** ($25 one-time) at play.google.com/console.
+2. Host `PRIVACY.md` somewhere public (e.g. GitHub Pages) and note the URL.
+3. Build the store bundle: `eas build -p android --profile production` → gives an `.aab`.
+4. In Play Console: create the app → upload the `.aab` → fill the listing
+   (name "Tenga", description, screenshots, the privacy policy URL) → submit for review (1–3 days).
+
+---
+
+## Order of operations
+Steps 1–6 get a **real installable app** in your hands (free). Do those first,
+hand the APK to 3–5 campus users, see if they use it. Only do Step 7 ($25) once
+that pilot proves people want it.

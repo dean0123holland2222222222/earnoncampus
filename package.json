@@ -1,0 +1,23 @@
+{
+  "name": "tenga-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tenga backend — API for the Tenga marketplace app (sellers, products, orders, Paynow, auth). The mobile app lives in ./mobile.",
+  "scripts": {
+    "dev": "node server/index.js",
+    "start": "cross-env NODE_ENV=production node server/index.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.10.0",
+    "cross-env": "^7.0.3",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^8.5.2",
+    "jsonwebtoken": "^9.0.3",
+    "lowdb": "^7.0.1",
+    "multer": "^2.2.0",
+    "pg": "^8.22.0"
+  }
+}
