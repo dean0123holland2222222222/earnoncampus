@@ -35,7 +35,7 @@ export default function AuthScreen() {
   }
 
   const titles = {
-    register: 'Start selling on Tenga',
+    register: 'Start selling on EarnOnCampus',
     login: 'Welcome back',
     forgot: 'Reset your password',
     reset: 'Enter your code',

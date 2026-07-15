@@ -2,8 +2,8 @@ import { ActivityIndicator, Text, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
-import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs'
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { AuthProvider, useAuth } from './src/auth'
 import { colors } from './src/theme'
@@ -12,7 +12,7 @@ import StoreScreen from './src/screens/StoreScreen'
 import SellScreen from './src/screens/SellScreen'
 
 const Stack = createNativeStackNavigator()
-const Tab = createBottomTabNavigator()
+const Tab = createMaterialTopTabNavigator()
 
 const navTheme = {
   ...DefaultTheme,
@@ -32,14 +32,21 @@ function TabIcon({ label, focused }) {
   return <Text style={{ fontSize: 20, opacity: focused ? 1 : 0.4 }}>{label}</Text>
 }
 
+// Swipeable tabs: the bar sits at the bottom, but you can also swipe left/right.
 function Tabs() {
+  const insets = useSafeAreaInsets()
   return (
     <Tab.Navigator
+      tabBarPosition="bottom"
       screenOptions={{
-        headerShown: false,
+        swipeEnabled: true,
+        tabBarShowIcon: true,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.muted,
-        tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.border },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '700', textTransform: 'none', marginTop: 2 },
+        tabBarStyle: { backgroundColor: colors.card, paddingBottom: insets.bottom },
+        tabBarIndicatorStyle: { backgroundColor: colors.primary, height: 3, top: 0 },
+        tabBarPressColor: 'transparent',
       }}
     >
       <Tab.Screen name="Shops" component={MarketplaceStack}

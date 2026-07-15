@@ -121,7 +121,6 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     tagline: '', whatsapp: '', location: '', hours: '', currency: 'USD', deliveryFee: 0, category: 'Other',
     lat: null, lng: null,
     ecocashNumber: '', ecocashName: '',
-    paynowIntegrationId: '', paynowIntegrationKey: '', paynowAuthEmail: '',
     planExpiresAt: Date.now() + TRIAL_DAYS * DAY, // free trial
     createdAt: Date.now(),
   }
@@ -154,7 +153,7 @@ app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
     await save()
     await sendEmail({
       to: seller.email,
-      subject: 'Your Tenga password reset code',
+      subject: 'Your EarnOnCampus password reset code',
       text: `Your password reset code is: ${code}\n\nIt expires in 15 minutes. If you didn't request this, ignore this email.`,
     })
   }
@@ -192,7 +191,7 @@ app.get('/api/me', requireAuth, (req, res) => {
 app.put('/api/me', requireAuth, async (req, res) => {
   const s = req.seller
   const b = req.body || {}
-  const fields = ['businessName', 'tagline', 'whatsapp', 'location', 'hours', 'currency', 'category', 'ecocashNumber', 'ecocashName', 'paynowIntegrationId', 'paynowIntegrationKey', 'paynowAuthEmail']
+  const fields = ['businessName', 'tagline', 'whatsapp', 'location', 'hours', 'currency', 'category', 'ecocashNumber', 'ecocashName']
   for (const f of fields) if (b[f] !== undefined) s[f] = String(b[f]).trim()
   if (b.deliveryFee !== undefined) s.deliveryFee = Math.max(0, Number(b.deliveryFee) || 0)
   if (b.lat !== undefined) s.lat = b.lat === null ? null : Number(b.lat)
@@ -212,7 +211,7 @@ app.post('/api/me/products', requireAuth, async (req, res) => {
     id: newId(), sellerId: req.seller.id,
     name: String(name).trim(), description: String(description).trim(),
     price: Math.max(0, Number(price) || 0), category: String(category).trim() || 'General',
-    emoji: String(emoji).trim() || '🛍️', image: String(image).trim() || null,
+    emoji: String(emoji).trim() || '🛍️', image: image ? String(image).trim() || null : null,
     type: type === 'service' ? 'service' : 'product',
     available: true, createdAt: Date.now(),
   }
@@ -242,7 +241,7 @@ app.put('/api/me/products/:id', requireAuth, async (req, res) => {
   if (b.price !== undefined) p.price = Math.max(0, Number(b.price) || 0)
   if (b.category !== undefined) p.category = String(b.category).trim() || 'General'
   if (b.emoji !== undefined) p.emoji = String(b.emoji).trim() || '🛍️'
-  if (b.image !== undefined) p.image = String(b.image).trim() || null
+  if (b.image !== undefined) p.image = b.image ? String(b.image).trim() || null : null
   if (b.type !== undefined) p.type = b.type === 'service' ? 'service' : 'product'
   if (b.available !== undefined) p.available = Boolean(b.available)
   await save()
@@ -419,11 +418,11 @@ app.post('/api/store/:slug/order', async (req, res) => {
 })
 
 // API-only backend. The frontend is the React Native app in ./mobile.
-app.get('/', (req, res) => res.json({ service: 'tenga-api', status: 'ok' }))
+app.get('/', (req, res) => res.json({ service: 'earnoncampus-api', status: 'ok' }))
 
 // Operator admin screen (self-contained page; all actions require the admin key).
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'admin.html')))
 
 app.listen(PORT, () => {
-  console.log(`Tenga API listening on http://localhost:${PORT}`)
+  console.log(`EarnOnCampus API listening on http://localhost:${PORT}`)
 })

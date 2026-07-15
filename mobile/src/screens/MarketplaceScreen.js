@@ -66,7 +66,7 @@ export default function MarketplaceScreen({ navigation }) {
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={
         <View style={{ marginBottom: 12 }}>
-          <Text style={styles.h1}>Tenga</Text>
+          <Text style={styles.h1}>EarnOnCampus</Text>
           <Text style={styles.sub}>{loc ? '📍 Showing shops nearest to you' : 'Shop from sellers near you — pay with EcoCash.'}</Text>
 
           <View style={styles.searchBox}>

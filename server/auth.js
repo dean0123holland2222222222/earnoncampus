@@ -61,7 +61,6 @@ export function publicSeller(s) {
     lng: s.lng ?? null,
     ecocashNumber: s.ecocashNumber || '',
     ecocashName: s.ecocashName || '',
-    hasPaynow: Boolean(s.paynowIntegrationId && s.paynowIntegrationKey),
     planExpiresAt: s.planExpiresAt || null,
   }
 }

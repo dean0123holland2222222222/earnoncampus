@@ -59,7 +59,7 @@ export default function StoreScreen({ route }) {
           const wa = store.business.whatsapp
           const ask = () => {
             if (!wa) return
-            const msg = `Hi! I'm interested in "${item.name}" on your ${store.business.name} shop (Tenga). Is it available?`
+            const msg = `Hi! I'm interested in "${item.name}" on your ${store.business.name} shop (EarnOnCampus). Is it available?`
             Linking.openURL(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`)
           }
           return (

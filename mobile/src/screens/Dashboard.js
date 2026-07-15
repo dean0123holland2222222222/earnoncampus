@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Pressable, ScrollView, Share, Text, View, StyleSheet } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import * as Location from 'expo-location'
+import PagerView from 'react-native-pager-view'
 import { api, uploadPhoto } from '../api'
 import { useAuth } from '../auth'
 import { Button, Field, Card } from '../ui'
@@ -14,9 +15,10 @@ const TABS = ['Products', 'Orders', 'Settings', 'Plan']
 
 export default function Dashboard() {
   const { seller, logout } = useAuth()
-  const [tab, setTab] = useState('Products')
+  const [index, setIndex] = useState(0)
   const [orderBadge, setOrderBadge] = useState(0)
   const seenLatest = useRef(null)
+  const pagerRef = useRef(null)
 
   // Poll for new paid orders while the dashboard is open and pop an in-app alert.
   // (OS push notifications when the app is closed need a standalone build — not
@@ -50,13 +52,14 @@ export default function Dashboard() {
     return () => { stopped = true; clearInterval(id) }
   }, [])
 
-  const openTab = (t) => { setTab(t); if (t === 'Orders') setOrderBadge(0) }
+  const goTab = (i) => { pagerRef.current?.setPage(i); setIndex(i); if (TABS[i] === 'Orders') setOrderBadge(0) }
+  const onPage = (e) => { const i = e.nativeEvent.position; setIndex(i); if (TABS[i] === 'Orders') setOrderBadge(0) }
 
   const shareShop = async () => {
     try {
       await Share.share({
         message:
-          `🛒 Order from *${seller.businessName}* on Tenga!\n` +
+          `🛒 Order from *${seller.businessName}* on EarnOnCampus!\n` +
           `Browse what I'm selling and pay easily with EcoCash — your order comes straight to me.\n\n` +
           `Get the app 👇\n${APP_LINK}`,
       })
@@ -68,7 +71,7 @@ export default function Dashboard() {
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.shopName}>{seller.businessName}</Text>
-          <Text style={styles.shopLink}>tenga shop · /{seller.slug}</Text>
+          <Text style={styles.shopLink}>earnoncampus · /{seller.slug}</Text>
         </View>
         <Pressable onPress={logout}><Text style={styles.logout}>Log out</Text></Pressable>
       </View>
@@ -78,10 +81,10 @@ export default function Dashboard() {
       </Pressable>
 
       <View style={styles.tabs}>
-        {TABS.map((t) => (
-          <Pressable key={t} onPress={() => openTab(t)} style={[styles.tab, tab === t && styles.tabActive]}>
+        {TABS.map((t, i) => (
+          <Pressable key={t} onPress={() => goTab(i)} style={[styles.tab, index === i && styles.tabActive]}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={[styles.tabTxt, tab === t && styles.tabTxtActive]}>{t}</Text>
+              <Text style={[styles.tabTxt, index === i && styles.tabTxtActive]}>{t}</Text>
               {t === 'Orders' && orderBadge > 0 && (
                 <View style={styles.tabBadge}><Text style={styles.tabBadgeTxt}>{orderBadge}</Text></View>
               )}
@@ -90,10 +93,12 @@ export default function Dashboard() {
         ))}
       </View>
 
-      {tab === 'Products' && <ProductsPanel />}
-      {tab === 'Orders' && <OrdersPanel />}
-      {tab === 'Settings' && <SettingsPanel />}
-      {tab === 'Plan' && <PlanPanel />}
+      <PagerView ref={pagerRef} style={{ flex: 1 }} initialPage={0} onPageSelected={onPage}>
+        <View key="0" style={{ flex: 1 }}><ProductsPanel /></View>
+        <View key="1" style={{ flex: 1 }}><OrdersPanel /></View>
+        <View key="2" style={{ flex: 1 }}><SettingsPanel /></View>
+        <View key="3" style={{ flex: 1 }}><PlanPanel /></View>
+      </PagerView>
     </View>
   )
 }
@@ -123,7 +128,7 @@ function ProductsPanel() {
         contentContainerStyle={{ padding: 16, paddingBottom: 90 }}
         data={products}
         keyExtractor={(p) => p.id}
-        ListEmptyComponent={<Text style={styles.muted}>No products yet. Tap “+ Add product”.</Text>}
+        ListEmptyComponent={<Text style={styles.muted}>No products yet — your shop stays hidden from buyers until you add at least one. Tap “+ Add product” below to go live.</Text>}
         renderItem={({ item }) => (
           <Card style={{ marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
             {item.image
@@ -356,7 +361,7 @@ function SettingsPanel() {
       <Field label="Delivery fee (USD)" value={form.deliveryFee} onChangeText={(v) => setForm({ ...form, deliveryFee: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" />
 
       <Text style={[styles.section, { marginTop: 16 }]}>Get paid (EcoCash)</Text>
-      <Text style={styles.help}>Buyers send money straight to your EcoCash number. Money never touches Tenga — it goes directly to you.</Text>
+      <Text style={styles.help}>Buyers send money straight to your EcoCash number. Money never touches EarnOnCampus — it goes directly to you.</Text>
       <Field label="EcoCash number" value={form.ecocashNumber} onChangeText={(v) => setForm({ ...form, ecocashNumber: v })} placeholder="077 123 4567" keyboardType="phone-pad" />
       <Field label="Account name (optional)" value={form.ecocashName} onChangeText={(v) => setForm({ ...form, ecocashName: v })} placeholder="e.g. Tendai Moyo" />
 
@@ -382,7 +387,7 @@ function PlanPanel() {
 
   const sendProof = () => {
     if (!opWhatsapp) return
-    const msg = `Hi, I've paid ${price} for my Tenga seller subscription.\nShop: ${seller.businessName}\nMy email: ${seller.email}\n(Proof of payment attached.)`
+    const msg = `Hi, I've paid ${price} for my EarnOnCampus seller subscription.\nShop: ${seller.businessName}\nMy email: ${seller.email}\n(Proof of payment attached.)`
     Linking.openURL(`https://wa.me/${opWhatsapp}?text=${encodeURIComponent(msg)}`)
   }
 
@@ -405,7 +410,7 @@ function PlanPanel() {
       </Card>
 
       <Card style={{ marginTop: 12 }}>
-        <Text style={styles.itemName}>Tenga Seller — {price}/month</Text>
+        <Text style={styles.itemName}>EarnOnCampus Seller — {price}/month</Text>
         <Text style={[styles.muted, { marginTop: 4 }]}>Keep your shop live, unlimited products, orders to WhatsApp.</Text>
 
         {ecocash ? (

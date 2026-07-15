@@ -4,7 +4,7 @@
 // tested end-to-end. No SDK needed — just Resend's REST API.
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY
-const EMAIL_FROM = process.env.EMAIL_FROM || 'Tenga <onboarding@resend.dev>'
+const EMAIL_FROM = process.env.EMAIL_FROM || 'EarnOnCampus <onboarding@resend.dev>'
 
 export async function sendEmail({ to, subject, text }) {
   if (!RESEND_API_KEY) {

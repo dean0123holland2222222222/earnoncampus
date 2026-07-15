@@ -1,22 +1,22 @@
 {
   "expo": {
-    "name": "Tenga",
-    "slug": "tenga",
+    "name": "EarnOnCampus",
+    "slug": "earnoncampus",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "scheme": "tenga",
+    "scheme": "earnoncampus",
     "splash": {
       "backgroundColor": "#ea580c",
       "resizeMode": "contain"
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "zw.co.tenga.app"
+      "bundleIdentifier": "zw.co.earnoncampus.app"
     },
     "android": {
-      "package": "zw.co.tenga.app",
+      "package": "zw.co.earnoncampus.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -31,17 +31,16 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Tenga uses your location to show you shops nearby and to let sellers pin their shop."
+          "locationWhenInUsePermission": "EarnOnCampus uses your location to show you shops nearby and to let sellers pin their shop."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Tenga lets sellers add photos of their products from your gallery.",
-          "cameraPermission": "Tenga lets sellers take photos of their products."
+          "photosPermission": "EarnOnCampus lets sellers add photos of their products from your gallery.",
+          "cameraPermission": "EarnOnCampus lets sellers take photos of their products."
         }
-      ],
-      "expo-notifications"
+      ]
     ]
   }
 }

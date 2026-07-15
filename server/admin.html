@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Tenga Admin</title>
+<title>EarnOnCampus Admin</title>
 <style>
   :root { --orange:#ea580c; --dark:#1c1917; --muted:#78716c; --border:#e7e5e4; --bg:#fafaf9; --green:#16a34a; --red:#dc2626; --soft:#fff7ed; }
   * { box-sizing: border-box; }
@@ -59,7 +59,7 @@ function esc(s){ return String(s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&
 const app = () => document.getElementById('app');
 
 function renderGate(msg) {
-  app().innerHTML = '<div class="gate"><h2>Tenga Admin</h2><p style="color:#78716c">Enter your admin key to manage the platform.</p>'
+  app().innerHTML = '<div class="gate"><h2>EarnOnCampus Admin</h2><p style="color:#78716c">Enter your admin key to manage the platform.</p>'
     + '<input id="k" type="password" placeholder="Admin key" /><div style="height:12px"></div>'
     + '<button class="btn" id="go" style="width:100%">Open</button>' + (msg?'<div class="err">'+esc(msg)+'</div>':'') + '</div>';
   document.getElementById('k').value = key;
@@ -69,7 +69,7 @@ function renderGate(msg) {
 }
 
 function chrome(inner) {
-  return '<header><h1>🛒 Tenga Admin</h1><button id="out">Log out</button></header>'
+  return '<header><h1>🛒 EarnOnCampus Admin</h1><button id="out">Log out</button></header>'
     + '<main><div class="nav"><button data-v="sellers" class="'+(view==='sellers'?'active':'')+'">Sellers</button>'
     + '<button data-v="orders" class="'+(view==='orders'?'active':'')+'">Orders</button></div>' + inner + '</main>';
 }
