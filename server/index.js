@@ -26,12 +26,20 @@ app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
 
 // ── Image uploads (product photos) ──────────────────────────────────────────
-// Production → Cloudinary (durable, free). Local dev → data/uploads on disk.
-// Cloudinary auto-configures from the CLOUDINARY_URL env var when present.
-const CLOUDINARY_ENABLED = Boolean(process.env.CLOUDINARY_URL)
-let cloudinary = null
-if (CLOUDINARY_ENABLED) {
-  cloudinary = (await import('cloudinary')).v2 // configured via CLOUDINARY_URL
+// Production → ImageKit (free CDN, reachable in Zimbabwe, no card).
+// Local dev  → data/uploads on disk, served from /uploads.
+// ImageKit activates when its three env vars are present.
+const IMAGEKIT_ENABLED = Boolean(
+  process.env.IMAGEKIT_PRIVATE_KEY && process.env.IMAGEKIT_PUBLIC_KEY && process.env.IMAGEKIT_URL_ENDPOINT
+)
+let imagekit = null
+if (IMAGEKIT_ENABLED) {
+  const ImageKit = (await import('imagekit')).default
+  imagekit = new ImageKit({
+    publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
+    privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
+    urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT,
+  })
 }
 
 const uploadsDir = path.join(__dirname, '..', 'data', 'uploads')
@@ -46,16 +54,12 @@ const upload = multer({
 })
 
 function saveUploadedImage(file) {
-  if (CLOUDINARY_ENABLED) {
-    return new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream({ folder: 'tenga' }, (err, result) => {
-        if (err) reject(err); else resolve(result.secure_url)
-      })
-      stream.end(file.buffer)
-    })
+  const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname) || '.jpg'}`
+  if (IMAGEKIT_ENABLED) {
+    // `file` accepts a binary Buffer; ImageKit returns the hosted CDN url.
+    return imagekit.upload({ file: file.buffer, fileName: name, folder: '/earnoncampus' }).then((res) => res.url)
   }
   // local dev: write to disk and serve from /uploads
-  const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname) || '.jpg'}`
   fs.writeFileSync(path.join(uploadsDir, name), file.buffer)
   return Promise.resolve(`${BASE_URL}/uploads/${name}`)
 }

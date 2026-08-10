@@ -3,7 +3,7 @@
 This takes the app from "works on my WiFi" to "anyone can install and use it."
 Everything here is free. You'll create a few accounts; I've built the code to use them.
 
-**The stack:** Neon (Postgres, data) · Cloudinary (product photos) · Render (backend hosting) · EAS (app build) · Google Play (distribution).
+**The stack:** Neon (Postgres, data) · ImageKit (product photos) · Render (backend hosting) · EAS (app build) · Google Play (distribution).
 
 ---
 
@@ -12,11 +12,13 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 2. Copy the **connection string** (looks like `postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require`).
 3. Keep it — it becomes the `DATABASE_URL` env var in Step 4.
 
-## Step 2 — Photo storage (Cloudinary, free)
-1. Sign up at **cloudinary.com** (free tier is generous).
-2. On the dashboard, find your **API Environment variable** — it looks like
-   `CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>`.
-3. Keep that value — it becomes the `CLOUDINARY_URL` env var in Step 4.
+## Step 2 — Photo storage (ImageKit, free — reachable in Zimbabwe, no card)
+1. Sign up at **imagekit.io** (free tier, no credit card).
+2. Open the dashboard → **Developer options** → **API keys**. Copy three values:
+   - **Public key**  → `IMAGEKIT_PUBLIC_KEY`
+   - **Private key** → `IMAGEKIT_PRIVATE_KEY`
+   - **URL endpoint** (e.g. `https://ik.imagekit.io/your_id`) → `IMAGEKIT_URL_ENDPOINT`
+3. Keep them — they become the `IMAGEKIT_*` env vars in Step 4.
 
 ## Step 3 — Deploy the backend (Render, free)
 1. Push this repo to GitHub (the `tenga` folder, including `server/`).
@@ -32,7 +34,7 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | Variable | Value |
 |---|---|
 | `DATABASE_URL` | from Neon (Step 1) |
-| `CLOUDINARY_URL` | from Cloudinary (Step 2) |
+| `IMAGEKIT_PUBLIC_KEY` / `IMAGEKIT_PRIVATE_KEY` / `IMAGEKIT_URL_ENDPOINT` | from ImageKit (Step 2) |
 | `JWT_SECRET` | a long random string (e.g. run `openssl rand -hex 32`) |
 | `PUBLIC_BASE_URL` | your Render URL, e.g. `https://earnoncampus-api.onrender.com` |
 | `NODE_ENV` | `production` |
@@ -42,7 +44,9 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails |
 
 > Render free tier sleeps after ~15 min idle (first request then takes ~30s to wake).
-> Fine for a pilot; upgrade later if it matters.
+> **Keep it awake for free:** create a free monitor at **cron-job.org** or **uptimerobot.com**
+> (no card) that GETs `https://<your-render-url>/` every 10 minutes. Photos load from
+> ImageKit's CDN regardless, so only the first data request after a nap is ever slow.
 
 ## Step 5 — Point the app at the live backend
 In `mobile/src/config.js`, set:
