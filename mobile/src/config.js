@@ -11,7 +11,7 @@
 const DEV_LAN_IP = '192.168.1.159' // your PC's IPv4 (auto-detected; update if your WiFi changes)
 const DEV_PORT = 4000
 
-const PROD_API_URL = 'https://your-backend-url.example.com' // ← set when you deploy
+const PROD_API_URL = 'https://earnoncampus.onrender.com' // live Render backend
 
 export const API_BASE_URL = __DEV__
   ? `http://${DEV_LAN_IP}:${DEV_PORT}/api`
