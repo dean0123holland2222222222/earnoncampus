@@ -1,31 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FlatList, Image, Pressable, RefreshControl, ScrollView, Text, TextInput, View, StyleSheet, ActivityIndicator } from 'react-native'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, View, StyleSheet } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import * as Location from 'expo-location'
 import { api } from '../api'
 import { CATEGORIES } from '../categories'
 import { distanceKm, formatDistance } from '../geo'
-import { colors, radius } from '../theme'
+import { Text, Divider } from '../ui'
+import { colors, space, radius } from '../theme'
 
 export default function MarketplaceScreen({ navigation }) {
   const [sellers, setSellers] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [query, setQuery] = useState('')
-  const [cat, setCat] = useState(null) // null = All
-  const [loc, setLoc] = useState(null) // buyer's {lat, lng}
-
-  // Ask for the buyer's location once so we can sort shops by nearest.
-  useEffect(() => {
-    (async () => {
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync()
-        if (status !== 'granted') return
-        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.Balanced })
-        setLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude })
-      } catch { /* no location — fall back to A–Z */ }
-    })()
-  }, [])
+  const [cat, setCat] = useState(null)
+  const [loc, setLoc] = useState(null)
 
   const load = useCallback(async () => {
     try {
@@ -41,6 +30,18 @@ export default function MarketplaceScreen({ navigation }) {
 
   useFocusEffect(useCallback(() => { load() }, [load]))
 
+  // Ask for location once so we can sort shops by nearest.
+  useEffect(() => {
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync()
+        if (status !== 'granted') return
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.Balanced })
+        setLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+      } catch { /* no location — A–Z fallback */ }
+    })()
+  }, [])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     let list = sellers.filter((s) => {
@@ -49,116 +50,96 @@ export default function MarketplaceScreen({ navigation }) {
       return (s.businessName || '').toLowerCase().includes(q) || (s.tagline || '').toLowerCase().includes(q)
     })
     list = list.map((s) => ({ ...s, _dist: loc ? distanceKm(loc, { lat: s.lat, lng: s.lng }) : null }))
-    if (loc) list = list.sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity)) // nearest first
+    if (loc) list = list.sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity))
     return list
   }, [sellers, query, cat, loc])
 
+  const openStore = useCallback((slug, name) => navigation.navigate('Store', { slug, name }), [navigation])
+
   if (loading) {
-    return <View style={styles.center}><ActivityIndicator size="large" color={colors.primary} /></View>
+    return <View style={styles.center}><ActivityIndicator color={colors.ink} /></View>
   }
 
   return (
     <FlatList
-      contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+      style={{ backgroundColor: colors.bg }}
+      contentContainerStyle={{ paddingBottom: space.xxxl }}
       data={filtered}
       keyExtractor={(s) => s.slug}
-      refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}
+      refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={colors.muted} />}
       keyboardShouldPersistTaps="handled"
+      ItemSeparatorComponent={Divider}
       ListHeaderComponent={
-        <View style={{ marginBottom: 12 }}>
-          <Text style={styles.h1}>EarnOnCampus</Text>
-          <Text style={styles.sub}>{loc ? '📍 Showing shops nearest to you' : 'Shop from sellers near you — pay with EcoCash.'}</Text>
+        <View style={styles.header}>
+          <Text variant="title">EarnOnCampus</Text>
+          <Text variant="body" style={{ marginTop: space.xs }}>
+            {loc ? 'Sellers nearest you.' : 'Buy & sell on campus — pay with EcoCash.'}
+          </Text>
 
-          <View style={styles.searchBox}>
-            <Text style={{ fontSize: 16 }}>🔍</Text>
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search shops…"
-              placeholderTextColor={colors.muted}
-              style={styles.searchInput}
-              returnKeyType="search"
-            />
-            {query ? <Text onPress={() => setQuery('')} style={styles.clear}>✕</Text> : null}
-          </View>
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search shops"
+            placeholderTextColor={colors.muted}
+            selectionColor={colors.accent}
+            returnKeyType="search"
+            style={styles.search}
+          />
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 4 }}>
-            <Chip label="All" active={!cat} onPress={() => setCat(null)} />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cats} keyboardShouldPersistTaps="handled">
+            <CatItem label="All" active={!cat} onPress={() => setCat(null)} />
             {CATEGORIES.map((c) => (
-              <Chip key={c.key} label={`${c.emoji} ${c.key}`} active={cat === c.key} onPress={() => setCat(cat === c.key ? null : c.key)} />
+              <CatItem key={c.key} label={c.key} active={cat === c.key} onPress={() => setCat(cat === c.key ? null : c.key)} />
             ))}
           </ScrollView>
         </View>
       }
       ListEmptyComponent={
         <View style={styles.center}>
-          <Text style={{ fontSize: 40 }}>{error ? '😕' : '🛒'}</Text>
-          <Text style={styles.empty}>
-            {error || (sellers.length === 0 ? 'No shops yet. Be the first to sell!' : 'No shops match your search.')}
+          <Text variant="serifSm" center color={colors.muted}>
+            {error || (sellers.length === 0 ? 'No shops yet.\nBe the first to sell.' : 'Nothing matches your search.')}
           </Text>
         </View>
       }
-      renderItem={({ item }) => (
-        <Pressable
-          onPress={() => navigation.navigate('Store', { slug: item.slug, name: item.businessName })}
-          style={({ pressed }) => [styles.card, { opacity: pressed ? 0.85 : 1 }]}
-        >
-          {item.cover ? (
-            <Image source={{ uri: item.cover }} style={styles.cover} />
-          ) : (
-            <View style={styles.emojiRow}>
-              {(item.sample?.length ? item.sample : ['🛍️']).map((e, i) => (
-                <Text key={i} style={{ fontSize: 26, marginRight: 4 }}>{e}</Text>
-              ))}
-            </View>
-          )}
-          <View style={styles.cardBody}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={styles.name}>{item.businessName}</Text>
-              <Text style={styles.catTag}>{item.category || 'Other'}</Text>
-            </View>
-            {item.tagline ? <Text style={styles.tagline} numberOfLines={1}>{item.tagline}</Text> : null}
-            <View style={styles.metaRow}>
-              {item._dist != null
-                ? <Text style={styles.distance}>📍 {formatDistance(item._dist)}</Text>
-                : item.location ? <Text style={styles.meta}>📍 {item.location}</Text> : <View />}
-              <Text style={styles.meta}>{item.productCount} item{item.productCount === 1 ? '' : 's'}</Text>
-            </View>
-          </View>
-        </Pressable>
-      )}
+      renderItem={({ item }) => <ShopRow shop={item} onPress={() => openStore(item.slug, item.businessName)} />}
     />
   )
 }
 
-function Chip({ label, active, onPress }) {
+const CatItem = memo(function CatItem({ label, active, onPress }) {
   return (
-    <Pressable onPress={onPress} style={[styles.chip, active && styles.chipActive]}>
-      <Text style={[styles.chipTxt, active && styles.chipTxtActive]}>{label}</Text>
+    <Pressable onPress={onPress} style={styles.catItem} hitSlop={8}>
+      <Text variant="label" style={{ color: active ? colors.ink : colors.muted }}>{label}</Text>
+      <View style={[styles.catRule, { backgroundColor: active ? colors.accent : 'transparent' }]} />
     </Pressable>
   )
-}
+})
+
+const ShopRow = memo(function ShopRow({ shop, onPress }) {
+  const meta = []
+  if (shop._dist != null) meta.push(formatDistance(shop._dist))
+  else if (shop.location) meta.push(shop.location)
+  meta.push(`${shop.productCount} item${shop.productCount === 1 ? '' : 's'}`)
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && { opacity: 0.5 }]}>
+      <View style={{ flex: 1, paddingRight: shop.cover ? space.lg : 0 }}>
+        <Text variant="label" style={{ color: colors.muted }}>{shop.category || 'Shop'}</Text>
+        <Text variant="heading" style={{ marginTop: 3 }}>{shop.businessName}</Text>
+        {shop.tagline ? <Text variant="body" numberOfLines={1} style={{ marginTop: 3 }}>{shop.tagline}</Text> : null}
+        <Text variant="caption" style={{ marginTop: space.sm }}>{meta.join('  ·  ')}</Text>
+      </View>
+      {shop.cover ? <Image source={{ uri: shop.cover }} style={styles.thumb} /> : null}
+    </Pressable>
+  )
+})
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
-  h1: { fontSize: 34, fontWeight: '800', color: colors.heading },
-  sub: { color: colors.muted, marginTop: 4, fontSize: 15 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: 14, marginTop: 14, marginBottom: 6 },
-  searchInput: { flex: 1, paddingVertical: 10, paddingHorizontal: 8, fontSize: 15, color: colors.text },
-  clear: { color: colors.muted, fontSize: 16, paddingHorizontal: 4 },
-  chip: { backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 7, marginRight: 8 },
-  chipActive: { backgroundColor: colors.heading, borderColor: colors.heading },
-  chipTxt: { color: colors.text, fontWeight: '600', fontSize: 13 },
-  chipTxtActive: { color: '#fff' },
-  card: { backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, marginBottom: 12, overflow: 'hidden' },
-  cover: { width: '100%', height: 140, backgroundColor: colors.accentSoft },
-  emojiRow: { flexDirection: 'row', padding: 16, paddingBottom: 0 },
-  cardBody: { padding: 16 },
-  name: { fontSize: 18, fontWeight: '700', color: colors.heading, flexShrink: 1 },
-  catTag: { fontSize: 11, fontWeight: '700', color: colors.primaryDark, backgroundColor: colors.accentSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
-  tagline: { color: colors.muted, marginTop: 2 },
-  metaRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
-  meta: { color: colors.muted, fontSize: 13 },
-  distance: { color: colors.primaryDark, fontSize: 13, fontWeight: '700' },
-  empty: { color: colors.muted, marginTop: 12, textAlign: 'center' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxxl, backgroundColor: colors.bg, minHeight: 240 },
+  header: { paddingHorizontal: space.xl, paddingTop: space.xl, paddingBottom: space.lg },
+  search: { fontFamily: 'Inter_400Regular', fontSize: 16, color: colors.ink, paddingVertical: space.sm, borderBottomWidth: 1, borderBottomColor: colors.hairline, marginTop: space.xl },
+  cats: { paddingTop: space.lg, paddingRight: space.xl },
+  catItem: { marginRight: space.lg, alignItems: 'center' },
+  catRule: { height: 2, alignSelf: 'stretch', marginTop: 5 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: space.lg, paddingHorizontal: space.xl },
+  thumb: { width: 60, height: 60, borderRadius: radius.sm, backgroundColor: colors.accentWash },
 })

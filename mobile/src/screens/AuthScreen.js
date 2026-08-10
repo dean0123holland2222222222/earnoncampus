@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View, StyleSheet } from 'react-native'
+import { KeyboardAvoidingView, Platform, ScrollView, View, StyleSheet } from 'react-native'
 import { useAuth } from '../auth'
-import { Button, Field } from '../ui'
-import { colors } from '../theme'
+import { Button, Field, Text } from '../ui'
+import { colors, space } from '../theme'
 
 // modes: login | register | forgot | reset
 export default function AuthScreen() {
@@ -35,10 +35,10 @@ export default function AuthScreen() {
   }
 
   const titles = {
-    register: 'Start selling on EarnOnCampus',
-    login: 'Welcome back',
-    forgot: 'Reset your password',
-    reset: 'Enter your code',
+    register: 'Start selling.',
+    login: 'Welcome back.',
+    forgot: 'Reset your password.',
+    reset: 'Enter your code.',
   }
   const subtitles = {
     register: 'Create your shop in a minute. Customers order and pay you with EcoCash.',
@@ -46,30 +46,26 @@ export default function AuthScreen() {
     forgot: 'Enter your email and we’ll send you a 6-digit reset code.',
     reset: 'Check your email for the code, then choose a new password.',
   }
-  const cta = {
-    register: 'Create my shop', login: 'Log in', forgot: 'Send code', reset: 'Reset password',
-  }
+  const cta = { register: 'Create my shop', login: 'Log in', forgot: 'Send code', reset: 'Reset password' }
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={styles.wrap}>
-        <Text style={styles.h1}>{titles[mode]}</Text>
-        <Text style={styles.sub}>{subtitles[mode]}</Text>
+      <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
+        <Text variant="label" style={{ color: colors.muted }}>EarnOnCampus</Text>
+        <Text variant="title" style={{ marginTop: space.sm }}>{titles[mode]}</Text>
+        <Text variant="body" style={{ marginTop: space.sm }}>{subtitles[mode]}</Text>
 
-        <View style={{ height: 24 }} />
+        <View style={{ height: space.xxl }} />
 
         {mode === 'register' && (
           <Field label="Business name" value={form.businessName} onChangeText={set('businessName')} placeholder="e.g. Tariro's Snacks" />
         )}
-
         {(mode === 'register' || mode === 'login' || mode === 'forgot') && (
           <Field label="Email" value={form.email} onChangeText={set('email')} placeholder="you@email.com" autoCapitalize="none" keyboardType="email-address" />
         )}
-
         {(mode === 'register' || mode === 'login') && (
           <Field label="Password" value={form.password} onChangeText={set('password')} placeholder="At least 6 characters" secureTextEntry />
         )}
-
         {mode === 'reset' && (
           <>
             <Field label="6-digit code" value={form.code} onChangeText={set('code')} placeholder="123456" keyboardType="number-pad" maxLength={6} />
@@ -77,42 +73,32 @@ export default function AuthScreen() {
           </>
         )}
 
-        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-        {error ? <Text style={styles.err}>{error}</Text> : null}
+        {notice ? <Text variant="caption" color={colors.success} style={{ marginBottom: space.md, lineHeight: 19 }}>{notice}</Text> : null}
+        {error ? <Text variant="caption" color={colors.danger} style={{ marginBottom: space.md }}>{error}</Text> : null}
 
-        <Button title={cta[mode]} loading={loading} onPress={submit} style={{ marginTop: 8 }} />
+        <Button title={cta[mode]} loading={loading} onPress={submit} style={{ marginTop: space.sm }} />
 
-        {/* secondary links */}
-        {mode === 'login' && (
-          <Text style={styles.link} onPress={() => go('forgot')}>Forgot password?</Text>
-        )}
-        {mode === 'reset' && (
-          <Text style={styles.link} onPress={() => go('forgot')}>Didn’t get a code? Send again</Text>
-        )}
-        {(mode === 'forgot' || mode === 'reset') && (
-          <Text style={styles.link} onPress={() => go('login')}>← Back to log in</Text>
-        )}
+        {mode === 'login' && <Link onPress={() => go('forgot')}>Forgot password?</Link>}
+        {mode === 'reset' && <Link onPress={() => go('forgot')}>Didn’t get a code? Send again</Link>}
+        {(mode === 'forgot' || mode === 'reset') && <Link onPress={() => go('login')}>← Back to log in</Link>}
         {(mode === 'register' || mode === 'login') && (
-          <Text style={styles.switch} onPress={() => go(mode === 'register' ? 'login' : 'register')}>
+          <Link onPress={() => go(mode === 'register' ? 'login' : 'register')}>
             {mode === 'register' ? 'Already have a shop? Log in' : 'New here? Create a shop'}
-          </Text>
+          </Link>
         )}
 
         {mode === 'register' && (
-          <Text style={styles.trial}>✨ Free for your first 14 days — no card needed.</Text>
+          <Text variant="caption" center style={{ marginTop: space.xl }}>Free for your first 14 days — no card needed.</Text>
         )}
       </ScrollView>
     </KeyboardAvoidingView>
   )
 }
 
+function Link({ onPress, children }) {
+  return <Text variant="bodyStrong" onPress={onPress} color={colors.accent} center style={{ marginTop: space.lg }}>{children}</Text>
+}
+
 const styles = StyleSheet.create({
-  wrap: { padding: 24, paddingTop: 48 },
-  h1: { fontSize: 30, fontWeight: '800', color: colors.heading },
-  sub: { color: colors.muted, marginTop: 8, fontSize: 15, lineHeight: 21 },
-  err: { color: colors.danger, marginVertical: 10 },
-  notice: { color: colors.green, marginVertical: 10, lineHeight: 20 },
-  link: { color: colors.primary, textAlign: 'center', marginTop: 16, fontWeight: '600' },
-  switch: { color: colors.primary, textAlign: 'center', marginTop: 20, fontWeight: '600' },
-  trial: { color: colors.muted, textAlign: 'center', marginTop: 24, fontSize: 13 },
+  wrap: { paddingHorizontal: space.xl, paddingTop: space.huge, paddingBottom: space.xxl },
 })

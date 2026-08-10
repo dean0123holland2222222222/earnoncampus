@@ -13,6 +13,9 @@ import {
   productsForSeller, ordersForSeller, isStoreLive,
 } from './db.js'
 import { hashPassword, verifyPassword, signToken, requireAuth, publicSeller } from './auth.js'
+import { moderateListing, suggestListing, aiEnabled } from './ai.js'
+
+const DEFAULT_CATEGORIES = ['Food', 'Drinks', 'Fashion', 'Thrift', 'Beauty', 'Electronics', 'Repairs', 'Tutoring', 'Academic', 'Printing', 'Design', 'Events', 'Airtime', 'Services', 'Other']
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -207,6 +210,12 @@ app.get('/api/me/products', requireAuth, (req, res) => {
 app.post('/api/me/products', requireAuth, async (req, res) => {
   const { name, description = '', price, category = 'General', emoji = '🛍️', image = '', type = 'product' } = req.body || {}
   if (!name || price === undefined) return res.status(400).json({ error: 'Name and price are required.' })
+
+  const mod = await moderateListing({ name, description, category })
+  if (!mod.allowed) {
+    return res.status(400).json({ error: `This listing can't be published — it may break EarnOnCampus rules${mod.reason ? ` (${mod.reason})` : ''}. If this is a mistake, edit the wording.` })
+  }
+
   const product = {
     id: newId(), sellerId: req.seller.id,
     name: String(name).trim(), description: String(description).trim(),
@@ -236,6 +245,19 @@ app.put('/api/me/products/:id', requireAuth, async (req, res) => {
   const p = products().find((x) => x.id === req.params.id && x.sellerId === req.seller.id)
   if (!p) return res.status(404).json({ error: 'Product not found.' })
   const b = req.body || {}
+
+  // Moderate the merged text fields before mutating the stored product.
+  if (b.name !== undefined || b.description !== undefined || b.category !== undefined) {
+    const mod = await moderateListing({
+      name: b.name !== undefined ? String(b.name).trim() : p.name,
+      description: b.description !== undefined ? String(b.description).trim() : p.description,
+      category: b.category !== undefined ? String(b.category).trim() : p.category,
+    })
+    if (!mod.allowed) {
+      return res.status(400).json({ error: `This listing can't be published — it may break EarnOnCampus rules${mod.reason ? ` (${mod.reason})` : ''}. If this is a mistake, edit the wording.` })
+    }
+  }
+
   if (b.name !== undefined) p.name = String(b.name).trim()
   if (b.description !== undefined) p.description = String(b.description).trim()
   if (b.price !== undefined) p.price = Math.max(0, Number(b.price) || 0)
@@ -246,6 +268,15 @@ app.put('/api/me/products/:id', requireAuth, async (req, res) => {
   if (b.available !== undefined) p.available = Boolean(b.available)
   await save()
   res.json({ product: p })
+})
+
+// AI: draft a description + category from a product name. Returns {} if AI is off.
+app.post('/api/me/assist', requireAuth, async (req, res) => {
+  const name = String(req.body?.name || '').trim()
+  if (!name) return res.status(400).json({ error: 'Enter a name first.' })
+  const categories = Array.isArray(req.body?.categories) && req.body.categories.length ? req.body.categories : DEFAULT_CATEGORIES
+  const suggestion = await suggestListing({ name, categories })
+  res.json({ suggestion, enabled: aiEnabled() })
 })
 
 app.delete('/api/me/products/:id', requireAuth, async (req, res) => {
@@ -391,7 +422,17 @@ app.post('/api/store/:slug/order', async (req, res) => {
   if (!s || !isStoreLive(s)) return res.status(404).json({ error: 'Store not found.' })
   const { items = [], customer = {} } = req.body || {}
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Your cart is empty.' })
-  if (!customer.name || !customer.phone) return res.status(400).json({ error: 'Please provide your name and phone number.' })
+  if (items.length > 100) return res.status(400).json({ error: 'Too many items in one order.' })
+
+  // Whitelist + bound customer fields — never store arbitrary client-sent keys/lengths.
+  const clean = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+  const cust = {
+    name: clean(customer.name, 80),
+    phone: clean(customer.phone, 30),
+    address: clean(customer.address, 200),
+    note: clean(customer.note, 300),
+  }
+  if (!cust.name || !cust.phone) return res.status(400).json({ error: 'Please provide your name and phone number.' })
 
   const byId = Object.fromEntries(productsForSeller(s.id).map((p) => [p.id, p]))
   const lineItems = []
@@ -404,7 +445,7 @@ app.post('/api/store/:slug/order', async (req, res) => {
   const total = +(subtotal + (Number(s.deliveryFee) || 0)).toFixed(2)
   const reference = `ORD-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
 
-  const order = { id: newId(), sellerId: s.id, reference, items: lineItems, customer, total, status: 'pending', createdAt: Date.now() }
+  const order = { id: newId(), sellerId: s.id, reference, items: lineItems, customer: cust, total, status: 'pending', createdAt: Date.now() }
   orders().push(order)
   await save()
 

@@ -1,4 +1,4 @@
-# Tenga — Deploy to real users (strictly-free stack)
+# EarnOnCampus — Deploy to real users (strictly-free stack)
 
 This takes the app from "works on my WiFi" to "anyone can install and use it."
 Everything here is free. You'll create a few accounts; I've built the code to use them.
@@ -26,7 +26,7 @@ Everything here is free. You'll create a few accounts; I've built the code to us
    - **Start command:** `npm start`
    - **Instance type:** Free
 3. Add the environment variables (Step 4) and deploy. Render gives you a public URL
-   like `https://tenga-backend.onrender.com`.
+   like `https://earnoncampus-api.onrender.com`.
 
 ## Step 4 — Environment variables (set on Render)
 | Variable | Value |
@@ -34,9 +34,11 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | `DATABASE_URL` | from Neon (Step 1) |
 | `CLOUDINARY_URL` | from Cloudinary (Step 2) |
 | `JWT_SECRET` | a long random string (e.g. run `openssl rand -hex 32`) |
-| `PUBLIC_BASE_URL` | your Render URL, e.g. `https://tenga-backend.onrender.com` |
+| `PUBLIC_BASE_URL` | your Render URL, e.g. `https://earnoncampus-api.onrender.com` |
 | `NODE_ENV` | `production` |
-| `OPERATOR_PAYNOW_INTEGRATION_ID` / `_KEY` / `_AUTH_EMAIL` | your Paynow creds (for seller subscriptions) — optional at first |
+| `ADMIN_KEY` | a secret for the `/admin` console |
+| `OPERATOR_ECOCASH_NUMBER` / `OPERATOR_WHATSAPP` | your EcoCash number for seller subscriptions (e.g. `0786881635` / `263786881635`) |
+| `ANTHROPIC_API_KEY` | optional — enables AI moderation + listing helper (Claude Haiku). Blank = AI off |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails |
 
 > Render free tier sleeps after ~15 min idle (first request then takes ~30s to wake).
@@ -45,7 +47,7 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 ## Step 5 — Point the app at the live backend
 In `mobile/src/config.js`, set:
 ```js
-const PROD_API_URL = 'https://tenga-backend.onrender.com' // your Render URL
+const PROD_API_URL = 'https://earnoncampus-api.onrender.com' // your Render URL
 ```
 (no `/api` — the code adds it).
 
@@ -65,7 +67,7 @@ install it directly (they may need to allow "install from unknown sources").
 2. Host `PRIVACY.md` somewhere public (e.g. GitHub Pages) and note the URL.
 3. Build the store bundle: `eas build -p android --profile production` → gives an `.aab`.
 4. In Play Console: create the app → upload the `.aab` → fill the listing
-   (name "Tenga", description, screenshots, the privacy policy URL) → submit for review (1–3 days).
+   (name "EarnOnCampus", description, screenshots, the privacy policy URL) → submit for review (1–3 days).
 
 ---
 

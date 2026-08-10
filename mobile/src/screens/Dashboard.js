@@ -6,8 +6,8 @@ import PagerView from 'react-native-pager-view'
 import { api, uploadPhoto } from '../api'
 import { useAuth } from '../auth'
 import { Button, Field, Card } from '../ui'
-import { colors, radius } from '../theme'
-import { CATEGORIES } from '../categories'
+import { colors, radius, space } from '../theme'
+import { CATEGORIES, CATEGORY_KEYS } from '../categories'
 import { APP_LINK } from '../config'
 
 const money = (n) => `$${Number(n).toFixed(2)}`
@@ -77,7 +77,7 @@ export default function Dashboard() {
       </View>
 
       <Pressable onPress={shareShop} style={styles.shareBar}>
-        <Text style={styles.shareTxt}>📣  Share my shop on WhatsApp</Text>
+        <Text style={styles.shareTxt}>Share my shop on WhatsApp</Text>
       </Pressable>
 
       <View style={styles.tabs}>
@@ -120,7 +120,7 @@ function ProductsPanel() {
     { text: 'Delete', style: 'destructive', onPress: async () => { await api(`/me/products/${p.id}`, { method: 'DELETE', auth: true }); load() } },
   ])
 
-  if (loading) return <Center><ActivityIndicator color={colors.primary} size="large" /></Center>
+  if (loading) return <Center><ActivityIndicator color={colors.ink} size="large" /></Center>
 
   return (
     <>
@@ -156,8 +156,21 @@ function ProductModal({ product, onClose, onSaved }) {
   const [form, setForm] = useState({ name: '', description: '', price: '', category: 'General', emoji: '🛍️', image: null, type: 'product' })
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [aiBusy, setAiBusy] = useState(false)
   const [error, setError] = useState(null)
   const isService = form.type === 'service'
+
+  const assist = async () => {
+    setError(null)
+    if (!form.name.trim()) { setError('Type a name first, then tap Write with AI.'); return }
+    setAiBusy(true)
+    try {
+      const { suggestion, enabled } = await api('/me/assist', { method: 'POST', auth: true, body: { name: form.name, categories: CATEGORY_KEYS } })
+      if (!enabled) { setError('AI isn’t set up yet — fill the details in manually.'); return }
+      if (suggestion) setForm((f) => ({ ...f, description: suggestion.description || f.description, category: suggestion.category || f.category }))
+      else setError('Couldn’t generate a suggestion. Try a clearer name.')
+    } catch (e) { setError(e.message) } finally { setAiBusy(false) }
+  }
 
   useEffect(() => {
     if (product) setForm({
@@ -231,6 +244,9 @@ function ProductModal({ product, onClose, onSaved }) {
           ) : null}
 
           <Field label="Name" value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} placeholder={isService ? 'Maths tutoring (1hr)' : 'Beef burger'} />
+          <Pressable onPress={assist} disabled={aiBusy} style={styles.aiBtn}>
+            <Text style={styles.aiBtnTxt}>{aiBusy ? 'Writing…' : 'Write description with AI'}</Text>
+          </Pressable>
           <Field label={isService ? 'Price from (USD)' : 'Price (USD)'} value={form.price} onChangeText={(v) => setForm({ ...form, price: v.replace(/[^0-9.]/g, '') })} placeholder="3.50" keyboardType="decimal-pad" />
           <Field label="Description" value={form.description} onChangeText={(v) => setForm({ ...form, description: v })} placeholder="Juicy beef with chips" />
           <Field label="Category" value={form.category} onChangeText={(v) => setForm({ ...form, category: v })} placeholder="Mains" />
@@ -258,7 +274,7 @@ function OrdersPanel() {
     try { await api(`/me/orders/${id}`, { method: 'PATCH', auth: true, body: { status } }) } catch { load() }
   }
 
-  if (loading) return <Center><ActivityIndicator color={colors.primary} size="large" /></Center>
+  if (loading) return <Center><ActivityIndicator color={colors.ink} size="large" /></Center>
 
   return (
     <FlatList
@@ -365,7 +381,7 @@ function SettingsPanel() {
       <Field label="EcoCash number" value={form.ecocashNumber} onChangeText={(v) => setForm({ ...form, ecocashNumber: v })} placeholder="077 123 4567" keyboardType="phone-pad" />
       <Field label="Account name (optional)" value={form.ecocashName} onChangeText={(v) => setForm({ ...form, ecocashName: v })} placeholder="e.g. Tendai Moyo" />
 
-      {msg ? <Text style={[styles.muted, { color: msg === 'Saved ✓' ? colors.green : colors.danger }]}>{msg}</Text> : null}
+      {msg ? <Text style={[styles.muted, { color: msg === 'Saved ✓' ? colors.success : colors.danger }]}>{msg}</Text> : null}
       <Button title="Save" loading={saving} onPress={save} style={{ marginTop: 8 }} />
     </ScrollView>
   )
@@ -399,7 +415,7 @@ function PlanPanel() {
     <ScrollView contentContainerStyle={{ padding: 16 }}>
       <Card>
         <Text style={styles.section}>Your plan</Text>
-        <Text style={[styles.bigStatus, { color: live ? colors.green : colors.danger }]}>
+        <Text style={[styles.bigStatus, { color: live ? colors.success : colors.danger }]}>
           {live ? `Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : 'Inactive'}
         </Text>
         <Text style={styles.muted}>
@@ -419,7 +435,7 @@ function PlanPanel() {
             <View style={styles.payBox}>
               <Text style={styles.payNum}>{ecocash}</Text>
             </View>
-            <Button title="💬 Send proof on WhatsApp" variant="green" onPress={sendProof} style={{ marginTop: 6 }} />
+            <Button title="Send proof on WhatsApp" variant="success" onPress={sendProof} style={{ marginTop: space.sm }} />
             <Text style={[styles.muted, { marginTop: 8, fontSize: 12 }]}>
               After we confirm your payment, your shop is activated for a month.
             </Text>
@@ -434,55 +450,64 @@ function PlanPanel() {
 
 function Center({ children }) { return <View style={styles.center}>{children}</View> }
 
+const SERIF = 'Fraunces_600SemiBold'
+const SERIF_MED = 'Fraunces_500Medium'
+const SANS = 'Inter_400Regular'
+const SANS_MED = 'Inter_500Medium'
+const SANS_SEMI = 'Inter_600SemiBold'
+const LABEL = { fontFamily: SANS_SEMI, fontSize: 11, letterSpacing: 1.2, textTransform: 'uppercase' }
+
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12 },
-  shopName: { fontSize: 22, fontWeight: '800', color: colors.heading },
-  shopLink: { color: colors.muted, fontSize: 13, marginTop: 2 },
-  logout: { color: colors.primary, fontWeight: '600' },
-  shareBar: { backgroundColor: colors.green, marginHorizontal: 16, marginBottom: 12, borderRadius: radius.pill, paddingVertical: 12, alignItems: 'center' },
-  shareTxt: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  tabs: { flexDirection: 'row', paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
-  tab: { paddingVertical: 12, paddingHorizontal: 12, marginRight: 4, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabActive: { borderBottomColor: colors.primary },
-  tabTxt: { color: colors.muted, fontWeight: '600' },
-  tabTxtActive: { color: colors.heading },
-  tabBadge: { backgroundColor: colors.primary, borderRadius: 10, minWidth: 18, height: 18, paddingHorizontal: 5, marginLeft: 5, alignItems: 'center', justifyContent: 'center' },
-  tabBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
-  muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },
-  itemName: { fontWeight: '700', color: colors.heading, fontSize: 15 },
-  link: { color: colors.primary, fontWeight: '600' },
-  fieldLabel: { color: colors.muted, fontSize: 13, marginBottom: 6 },
-  catWrap: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 12 },
-  catChip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 7, marginRight: 8, marginBottom: 8, backgroundColor: '#fff' },
-  catChipActive: { backgroundColor: colors.heading, borderColor: colors.heading },
-  catChipTxt: { color: colors.text, fontWeight: '600', fontSize: 13 },
-  catChipTxtActive: { color: '#fff' },
-  fabWrap: { position: 'absolute', left: 16, right: 16, bottom: 16 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: space.md },
+  shopName: { fontFamily: SERIF, fontSize: 24, letterSpacing: -0.4, color: colors.ink },
+  shopLink: { fontFamily: SANS, color: colors.muted, fontSize: 13, marginTop: 2 },
+  logout: { ...LABEL, color: colors.muted },
+  shareBar: { marginHorizontal: space.xl, marginBottom: space.md, borderRadius: radius.sm, paddingVertical: 13, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.ink },
+  shareTxt: { fontFamily: SANS_SEMI, color: colors.ink, fontSize: 14 },
+  tabs: { flexDirection: 'row', paddingHorizontal: space.xl, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hairline },
+  tab: { paddingVertical: space.md, marginRight: space.lg, borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  tabActive: { borderBottomColor: colors.accent },
+  tabTxt: { ...LABEL, color: colors.muted },
+  tabTxtActive: { color: colors.ink },
+  tabBadge: { backgroundColor: colors.accent, borderRadius: radius.pill, minWidth: 18, height: 18, paddingHorizontal: 5, marginLeft: 6, alignItems: 'center', justifyContent: 'center' },
+  tabBadgeTxt: { fontFamily: SANS_SEMI, color: colors.onInk, fontSize: 11 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxxl },
+  muted: { fontFamily: SANS, color: colors.inkSoft, fontSize: 15, lineHeight: 23 },
+  itemName: { fontFamily: SANS_SEMI, color: colors.ink, fontSize: 15 },
+  link: { fontFamily: SANS_SEMI, color: colors.accent, fontSize: 14 },
+  fieldLabel: { ...LABEL, color: colors.muted, marginBottom: space.sm },
+  catWrap: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: space.md },
+  catChip: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 7, marginRight: space.sm, marginBottom: space.sm, backgroundColor: colors.surface },
+  catChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
+  catChipTxt: { fontFamily: SANS_MED, color: colors.inkSoft, fontSize: 13 },
+  catChipTxtActive: { color: colors.onInk },
+  fabWrap: { position: 'absolute', left: space.xl, right: space.xl, bottom: space.xl },
   modal: { flex: 1, backgroundColor: colors.bg },
-  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: colors.border },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: colors.heading },
-  close: { fontSize: 20, color: colors.muted },
-  segment: { flexDirection: 'row', backgroundColor: colors.accentSoft, borderRadius: radius.pill, padding: 4, marginBottom: 8 },
-  segBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.pill, alignItems: 'center' },
-  segBtnActive: { backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
-  segTxt: { color: colors.muted, fontWeight: '700', fontSize: 14 },
-  segTxtActive: { color: colors.heading },
-  segHint: { color: colors.muted, fontSize: 12, lineHeight: 17, marginBottom: 14 },
-  photoBox: { height: 180, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.accentSoft, overflow: 'hidden', marginBottom: 8, justifyContent: 'center', alignItems: 'center' },
+  modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.xl, paddingVertical: space.lg, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hairline },
+  modalTitle: { fontFamily: SERIF, fontSize: 21, letterSpacing: -0.2, color: colors.ink },
+  close: { fontSize: 18, color: colors.muted },
+  segment: { flexDirection: 'row', backgroundColor: colors.accentWash, borderRadius: radius.sm, padding: 4, marginBottom: space.sm },
+  segBtn: { flex: 1, paddingVertical: 9, borderRadius: radius.xs, alignItems: 'center' },
+  segBtnActive: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline },
+  segTxt: { fontFamily: SANS_SEMI, color: colors.muted, fontSize: 14 },
+  segTxtActive: { color: colors.ink },
+  segHint: { fontFamily: SANS, color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: space.lg },
+  photoBox: { height: 180, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline, backgroundColor: colors.accentWash, overflow: 'hidden', marginBottom: space.sm, justifyContent: 'center', alignItems: 'center' },
   photo: { width: '100%', height: '100%' },
+  aiBtn: { alignSelf: 'flex-start', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.accent, borderRadius: radius.pill, paddingVertical: 7, paddingHorizontal: 14, marginBottom: space.md, marginTop: -2 },
+  aiBtnTxt: { fontFamily: SANS_SEMI, color: colors.accent, fontSize: 13 },
   photoEmpty: { alignItems: 'center', gap: 6 },
-  thumbImg: { width: 46, height: 46, borderRadius: radius.sm, marginRight: 12, backgroundColor: colors.accentSoft },
-  locBtn: { borderWidth: 1, borderColor: colors.primary, borderRadius: radius.sm, paddingVertical: 11, alignItems: 'center', marginBottom: 12, backgroundColor: colors.accentSoft },
-  locBtnTxt: { color: colors.primaryDark, fontWeight: '600', fontSize: 13 },
+  thumbImg: { width: 46, height: 46, borderRadius: radius.sm, marginRight: space.md, backgroundColor: colors.accentWash },
+  locBtn: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.ink, borderRadius: radius.sm, paddingVertical: 12, alignItems: 'center', marginBottom: space.md },
+  locBtnTxt: { fontFamily: SANS_SEMI, color: colors.ink, fontSize: 13 },
   photoOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', alignItems: 'center' },
-  err: { color: colors.danger, marginTop: 8 },
-  section: { fontSize: 16, fontWeight: '700', color: colors.heading, marginBottom: 10 },
-  help: { color: colors.muted, fontSize: 13, marginBottom: 12, lineHeight: 18 },
-  badge: { fontSize: 11, fontWeight: '800', paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
-  badgePaid: { backgroundColor: '#dcfce7', color: '#15803d' },
-  badgePending: { backgroundColor: '#fef3c7', color: '#b45309' },
-  bigStatus: { fontSize: 20, fontWeight: '800', marginBottom: 4 },
-  payBox: { backgroundColor: colors.accentSoft, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, paddingVertical: 14, alignItems: 'center', marginVertical: 10 },
-  payNum: { fontSize: 24, fontWeight: '800', color: colors.heading, letterSpacing: 1 },
+  err: { fontFamily: SANS, color: colors.danger, marginTop: space.sm },
+  section: { fontFamily: SERIF, fontSize: 21, letterSpacing: -0.2, color: colors.ink, marginBottom: space.md },
+  help: { fontFamily: SANS, color: colors.muted, fontSize: 13, marginBottom: space.md, lineHeight: 19 },
+  badge: { ...LABEL, fontSize: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
+  badgePaid: { backgroundColor: '#DCFCE7', color: colors.success },
+  badgePending: { backgroundColor: '#FEF3C7', color: '#B45309' },
+  bigStatus: { fontFamily: SERIF, fontSize: 22, letterSpacing: -0.3, color: colors.ink, marginBottom: space.xs },
+  payBox: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline, paddingVertical: space.lg, alignItems: 'center', marginVertical: space.md },
+  payNum: { fontFamily: SERIF, fontSize: 30, color: colors.ink, letterSpacing: 0.5 },
 })

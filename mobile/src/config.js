@@ -8,7 +8,7 @@
 //
 // In production, set PROD_API_URL to your deployed backend (e.g. https://api.tenga.co.zw).
 
-const DEV_LAN_IP = '192.168.1.77' // your PC's IPv4 (auto-detected; update if your WiFi changes)
+const DEV_LAN_IP = '192.168.1.159' // your PC's IPv4 (auto-detected; update if your WiFi changes)
 const DEV_PORT = 4000
 
 const PROD_API_URL = 'https://your-backend-url.example.com' // ← set when you deploy

@@ -1,10 +1,10 @@
-# Tenga — Privacy Policy
+# EarnOnCampus — Privacy Policy
 
-_Last updated: 2026_
+_Last updated: August 2026_
 
-Tenga ("we", "the app") is a marketplace that connects local sellers and buyers
-in Zimbabwe. This policy explains what information we collect and how we use it.
-We keep this short and honest.
+EarnOnCampus ("we", "the app") is a marketplace that connects student sellers and
+buyers on campus in Zimbabwe. This policy explains what information we collect and
+how we use it. We keep this short and honest.
 
 ## Information we collect
 
@@ -23,9 +23,13 @@ We keep this short and honest.
 
 ## Payments
 
-Payments are processed by **Paynow** (a Zimbabwean payment provider). Money goes
-directly to the seller's own Paynow/EcoCash account. **Tenga never receives or
-stores your EcoCash, card, or banking details** — those are handled by Paynow.
+Payments are made **manually via EcoCash**. When you place an order, the app shows
+you the seller's own EcoCash number and you send the money directly to them (by
+dialling *151# or using the EcoCash app). **EarnOnCampus never receives, processes,
+or stores your EcoCash PIN, card, or banking details** — the payment happens
+entirely between you and the seller through EcoCash. The app only records the
+order details (items, total, and the name/phone you provide) so the seller can
+confirm and fulfil it.
 
 ## How we use information
 
@@ -38,7 +42,7 @@ We **do not sell your personal data** to anyone.
 ## Sharing
 
 - Order details (your name, phone, note) are shared with the seller you order from, so they can deliver.
-- We use service providers strictly to operate the app: Paynow (payments) and our hosting provider.
+- We use service providers strictly to operate the app: our hosting provider (Render) and image storage (Cloudinary, for product photos sellers upload).
 
 ## Your choices
 
@@ -51,6 +55,6 @@ We keep your account and shop data while your account is active. Contact us to d
 
 ## Contact
 
-Questions or deletion requests: **qualityassistant@strike.co.zw**
+Questions or deletion requests: **deanmahori@gmail.com**
 
 _This policy may be updated; the latest version will always be available at the link shown in the app's store listing._
