@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Pressable, ScrollView, Share, Text, View, StyleSheet } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as Location from 'expo-location'
 import PagerView from 'react-native-pager-view'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -192,7 +193,17 @@ function ProductModal({ product, onClose, onSaved }) {
     if (result.canceled || !result.assets?.length) return
     setUploading(true)
     try {
-      const url = await uploadPhoto(result.assets[0].uri)
+      const asset = result.assets[0]
+      let uri = asset.uri
+      if (asset.width > 1280) {
+        // Downscale before upload: much faster on slow campus links, saves data.
+        const ctx = ImageManipulator.manipulate(asset.uri)
+        ctx.resize({ width: 1280 })
+        const img = await ctx.renderAsync()
+        const saved = await img.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 })
+        uri = saved.uri
+      }
+      const url = await uploadPhoto(uri)
       setForm((f) => ({ ...f, image: url }))
     } catch (e) { setError(e.message) } finally { setUploading(false) }
   }

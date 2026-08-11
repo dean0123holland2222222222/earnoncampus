@@ -3,6 +3,25 @@ import { API_BASE_URL } from './config'
 let authToken = null
 export function setAuthToken(token) { authToken = token }
 
+// fetch with a hard timeout (RN fetch can otherwise give up too early on
+// Android, or hang forever on a dead link).
+function fetchWithTimeout(url, opts, ms) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), ms)
+  return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(timer))
+}
+
+// The free-tier backend naps after 15 idle minutes and takes ~30–50s to wake.
+// So: try once quickly; if that fails, retry with a window long enough to
+// cover a cold start. JSON requests get shorter windows than photo uploads.
+async function resilientFetch(url, opts, { firstMs, retryMs }) {
+  try {
+    return await fetchWithTimeout(url, opts, firstMs)
+  } catch {
+    return await fetchWithTimeout(url, opts, retryMs)
+  }
+}
+
 // Thin fetch wrapper. Throws Error(message) on non-2xx so screens can catch + show it.
 export async function api(path, { method = 'GET', body, auth = false } = {}) {
   const headers = {}
@@ -11,13 +30,13 @@ export async function api(path, { method = 'GET', body, auth = false } = {}) {
 
   let res
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, {
+    res = await resilientFetch(`${API_BASE_URL}${path}`, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
-    })
+    }, { firstMs: 20000, retryMs: 70000 })
   } catch {
-    throw new Error('Cannot reach the server. Check your internet / that the backend is running.')
+    throw new Error('Cannot reach the server. Check your internet and try again in a moment.')
   }
 
   let data = {}
@@ -27,6 +46,7 @@ export async function api(path, { method = 'GET', body, auth = false } = {}) {
 }
 
 // Upload a local image (from expo-image-picker) as multipart; returns its public URL.
+// Long windows: photos are the biggest thing we ever send, and campus uplinks are slow.
 export async function uploadPhoto(uri) {
   const name = (uri.split('/').pop() || `photo-${Date.now()}.jpg`).split('?')[0]
   const ext = (/\.(\w+)$/.exec(name)?.[1] || 'jpg').toLowerCase()
@@ -41,9 +61,10 @@ export async function uploadPhoto(uri) {
 
   let res
   try {
-    res = await fetch(`${API_BASE_URL}/upload`, { method: 'POST', headers, body: form })
+    res = await resilientFetch(`${API_BASE_URL}/upload`, { method: 'POST', headers, body: form },
+      { firstMs: 60000, retryMs: 120000 })
   } catch {
-    throw new Error('Cannot reach the server to upload the photo.')
+    throw new Error('Photo upload timed out. Check your connection and try again.')
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'Photo upload failed.')
