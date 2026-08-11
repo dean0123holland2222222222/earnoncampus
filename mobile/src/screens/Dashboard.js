@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Pressable, S
 import * as ImagePicker from 'expo-image-picker'
 import * as Location from 'expo-location'
 import PagerView from 'react-native-pager-view'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, uploadPhoto } from '../api'
 import { useAuth } from '../auth'
 import { Button, Field, Card } from '../ui'
@@ -15,6 +16,7 @@ const TABS = ['Products', 'Orders', 'Settings', 'Plan']
 
 export default function Dashboard() {
   const { seller, logout } = useAuth()
+  const insets = useSafeAreaInsets()
   const [index, setIndex] = useState(0)
   const [orderBadge, setOrderBadge] = useState(0)
   const seenLatest = useRef(null)
@@ -67,7 +69,7 @@ export default function Dashboard() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.shopName}>{seller.businessName}</Text>
@@ -152,6 +154,7 @@ function ProductsPanel() {
 }
 
 function ProductModal({ product, onClose, onSaved }) {
+  const insets = useSafeAreaInsets()
   const isNew = product && !product.id
   const [form, setForm] = useState({ name: '', description: '', price: '', category: 'General', emoji: '🛍️', image: null, type: 'product' })
   const [saving, setSaving] = useState(false)
@@ -209,11 +212,11 @@ function ProductModal({ product, onClose, onSaved }) {
   return (
     <Modal visible={!!product} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={styles.modal}>
-        <View style={styles.modalHeader}>
+        <View style={[styles.modalHeader, { marginTop: insets.top }]}>
           <Text style={styles.modalTitle}>{isNew ? 'Add product' : 'Edit product'}</Text>
           <Pressable onPress={onClose}><Text style={styles.close}>✕</Text></Pressable>
         </View>
-        <ScrollView contentContainerStyle={{ padding: 16 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 48 }}>
           <View style={styles.segment}>
             <Pressable onPress={() => setForm({ ...form, type: 'product' })} style={[styles.segBtn, !isService && styles.segBtnActive]}>
               <Text style={[styles.segTxt, !isService && styles.segTxtActive]}>📦 Product</Text>

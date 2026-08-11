@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, View, StyleSheet } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from '../api'
 import { Button, Field, Text, Divider } from '../ui'
 import { colors, space, radius } from '../theme'
@@ -123,6 +124,7 @@ function MiniBtn({ label, onPress, tone = 'ink' }) {
 }
 
 function CheckoutModal({ visible, onClose, slug, store, cart, itemsById, subtotal, deliveryFee, total, onPaid }) {
+  const insets = useSafeAreaInsets()
   const [form, setForm] = useState({ name: '', phone: '', address: '', note: '' })
   const [stage, setStage] = useState('form')
   const [error, setError] = useState(null)
@@ -147,7 +149,7 @@ function CheckoutModal({ visible, onClose, slug, store, cart, itemsById, subtota
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={styles.modal}>
-        <View style={styles.modalHeader}>
+        <View style={[styles.modalHeader, { marginTop: insets.top }]}>
           <Text variant="heading">{stage === 'placed' ? 'Pay with EcoCash' : 'Your order'}</Text>
           <Pressable onPress={onClose} hitSlop={10}><Text variant="body" color={colors.muted} style={{ fontSize: 18 }}>✕</Text></Pressable>
         </View>
@@ -158,7 +160,7 @@ function CheckoutModal({ visible, onClose, slug, store, cart, itemsById, subtota
             <Text variant="caption" style={{ marginTop: space.md }}>Placing your order…</Text>
           </View>
         ) : stage === 'placed' ? (
-          <ScrollView contentContainerStyle={{ padding: space.xl }}>
+          <ScrollView contentContainerStyle={{ padding: space.xl, paddingBottom: insets.bottom + space.xxl }}>
             <Text variant="title" center>Order placed.</Text>
             {result?.ecocashNumber ? (
               <>
@@ -180,7 +182,7 @@ function CheckoutModal({ visible, onClose, slug, store, cart, itemsById, subtota
             <Button title="Done" variant="quiet" style={{ marginTop: space.md }} onPress={onPaid} />
           </ScrollView>
         ) : (
-          <ScrollView contentContainerStyle={{ padding: space.xl }}>
+          <ScrollView contentContainerStyle={{ padding: space.xl, paddingBottom: insets.bottom + space.xxl }}>
             {Object.entries(cart).map(([id, qty]) => {
               const p = itemsById[id]
               return (

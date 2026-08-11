@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View, StyleSheet } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuth } from '../auth'
 import { Button, Field, Text } from '../ui'
 import { colors, space } from '../theme'
 
 // modes: login | register | forgot | reset
 export default function AuthScreen() {
+  const insets = useSafeAreaInsets()
   const { login, register, forgotPassword, resetPassword } = useAuth()
   const [mode, setMode] = useState('register')
   const [form, setForm] = useState({ businessName: '', email: '', password: '', code: '', newPassword: '' })
@@ -50,7 +52,7 @@ export default function AuthScreen() {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.wrap, { paddingTop: insets.top + space.xxl }]} keyboardShouldPersistTaps="handled">
         <Text variant="label" style={{ color: colors.muted }}>EarnOnCampus</Text>
         <Text variant="title" style={{ marginTop: space.sm }}>{titles[mode]}</Text>
         <Text variant="body" style={{ marginTop: space.sm }}>{subtitles[mode]}</Text>

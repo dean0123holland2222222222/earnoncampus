@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, View, StyleSheet } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Location from 'expo-location'
 import { api } from '../api'
 import { CATEGORIES } from '../categories'
@@ -9,6 +10,7 @@ import { Text, Divider } from '../ui'
 import { colors, space, radius } from '../theme'
 
 export default function MarketplaceScreen({ navigation }) {
+  const insets = useSafeAreaInsets()
   const [sellers, setSellers] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -70,7 +72,7 @@ export default function MarketplaceScreen({ navigation }) {
       keyboardShouldPersistTaps="handled"
       ItemSeparatorComponent={Divider}
       ListHeaderComponent={
-        <View style={styles.header}>
+        <View style={[styles.header, { paddingTop: insets.top + space.md }]}>
           <Text variant="title">EarnOnCampus</Text>
           <Text variant="body" style={{ marginTop: space.xs }}>
             {loc ? 'Sellers nearest you.' : 'Buy & sell on campus — pay with EcoCash.'}
