@@ -71,7 +71,8 @@ function renderGate(msg) {
 function chrome(inner) {
   return '<header><h1>🛒 EarnOnCampus Admin</h1><button id="out">Log out</button></header>'
     + '<main><div class="nav"><button data-v="sellers" class="'+(view==='sellers'?'active':'')+'">Sellers</button>'
-    + '<button data-v="orders" class="'+(view==='orders'?'active':'')+'">Orders</button></div>' + inner + '</main>';
+    + '<button data-v="orders" class="'+(view==='orders'?'active':'')+'">Orders</button>'
+    + '<button data-v="reports" class="'+(view==='reports'?'active':'')+'">Reports</button></div>' + inner + '</main>';
 }
 function wire() {
   document.getElementById('out').onclick = () => { localStorage.removeItem(KEY); key=''; renderGate(); };
@@ -79,8 +80,40 @@ function wire() {
 }
 
 async function boot() {
-  try { view==='orders' ? await renderOrders() : await renderSellers(); }
+  try {
+    if (view==='orders') await renderOrders();
+    else if (view==='reports') await renderReports();
+    else await renderSellers();
+  }
   catch (e) { renderGate(e.message); }
+}
+
+// What buyers have flagged. Each report links to the shop it's about so you can
+// remove one listing or suspend the seller from the Sellers tab.
+async function renderReports() {
+  const { reports, openCount } = await api('/api/admin/reports');
+  const summary = '<div class="summary"><div class="tile"><div class="n">'+openCount+'</div><div class="l">Open</div></div>'
+    + '<div class="tile"><div class="n">'+reports.length+'</div><div class="l">Total</div></div></div>';
+  const list = reports.length ? reports.map(r => {
+    const badge = r.status==='open' ? '<span class="badge off">OPEN</span>' : '<span class="badge on">RESOLVED</span>';
+    const resolve = r.status==='open' ? '<button class="btn green" data-r="'+esc(r.id)+'">Mark resolved</button>' : '';
+    const removeItem = r.productId ? '<button class="btn red" data-p="'+esc(r.productId)+'">Remove listing</button>' : '';
+    return '<div class="card"><div class="row"><div><div class="name">'+esc(r.shop)+' · '+esc(r.reason)+'</div>'
+      + (r.detail ? '<div class="meta">'+esc(r.detail)+'</div>' : '')
+      + '<div class="meta">'+esc(when(r.createdAt))+'</div></div>'+badge+'</div>'
+      + '<div class="actions">'+resolve+removeItem+'</div></div>';
+  }).join('') : '<div class="empty">No reports. 🎉</div>';
+  app().innerHTML = chrome(summary + list);
+  wire();
+  document.querySelectorAll('button[data-r]').forEach(b => b.onclick = async () => {
+    try { await api('/api/admin/reports/'+b.dataset.r+'/resolve', { method:'POST', body:'{}' }); renderReports(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('button[data-p]').forEach(b => b.onclick = async () => {
+    if (!confirm('Permanently remove this listing?')) return;
+    try { await api('/api/admin/products/'+b.dataset.p, { method:'DELETE' }); renderReports(); }
+    catch (e) { alert(e.message); }
+  });
 }
 
 async function renderSellers() {

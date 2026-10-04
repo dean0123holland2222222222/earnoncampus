@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Pressable, ScrollView, Share, Text, View, StyleSheet } from 'react-native'
+import { ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Pressable, RefreshControl, ScrollView, Share, Text, View, StyleSheet } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as Location from 'expo-location'
@@ -10,7 +10,7 @@ import { useAuth } from '../auth'
 import { Button, Field, Card } from '../ui'
 import { colors, radius, space } from '../theme'
 import { CATEGORIES, CATEGORY_KEYS } from '../categories'
-import { APP_LINK } from '../config'
+import { APP_LINK, PRIVACY_URL } from '../config'
 
 const money = (n) => `$${Number(n).toFixed(2)}`
 const TABS = ['Products', 'Orders', 'Settings', 'Plan']
@@ -110,17 +110,27 @@ export default function Dashboard() {
 function ProductsPanel() {
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
   const [editing, setEditing] = useState(null) // product or {} for new
 
+  // A failed load must never look like an empty shop: a seller told their
+  // products are gone may re-add them all and end up with duplicates.
   const load = useCallback(async () => {
+    setError(null)
     try { const { products } = await api('/me/products', { auth: true }); setProducts(products) }
+    catch (e) { setError(e.message) }
     finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
   const del = (p) => Alert.alert('Delete item', `Remove "${p.name}"?`, [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: async () => { await api(`/me/products/${p.id}`, { method: 'DELETE', auth: true }); load() } },
+    {
+      text: 'Delete', style: 'destructive', onPress: async () => {
+        try { await api(`/me/products/${p.id}`, { method: 'DELETE', auth: true }); load() }
+        catch (e) { Alert.alert('Could not delete', e.message) }
+      },
+    },
   ])
 
   if (loading) return <Center><ActivityIndicator color={colors.ink} size="large" /></Center>
@@ -131,7 +141,14 @@ function ProductsPanel() {
         contentContainerStyle={{ padding: 16, paddingBottom: 90 }}
         data={products}
         keyExtractor={(p) => p.id}
-        ListEmptyComponent={<Text style={styles.muted}>No products yet — your shop stays hidden from buyers until you add at least one. Tap “+ Add product” below to go live.</Text>}
+        ListEmptyComponent={error
+          ? (
+            <View>
+              <Text style={[styles.muted, { color: colors.danger }]}>{error}</Text>
+              <Pressable onPress={load} style={{ paddingVertical: 14 }}><Text style={styles.link}>Try again</Text></Pressable>
+            </View>
+          )
+          : <Text style={styles.muted}>No products yet — your shop stays hidden from buyers until you add at least one. Tap “+ Add product” below to go live.</Text>}
         renderItem={({ item }) => (
           <Card style={{ marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
             {item.image
@@ -277,15 +294,28 @@ function ProductModal({ product, onClose, onSaved }) {
 function OrdersPanel() {
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState(null)
   const load = useCallback(async () => {
+    setError(null)
     try { const { orders } = await api('/me/orders', { auth: true }); setOrders(orders) }
-    finally { setLoading(false) }
+    catch (e) { setError(e.message) }
+    finally { setLoading(false); setRefreshing(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
+  const refreshNow = useCallback(() => { setRefreshing(true); load() }, [load])
+
   const setStatus = async (id, status) => {
+    const previous = orders
     setOrders((os) => os.map((o) => (o.id === id ? { ...o, status } : o)))
-    try { await api(`/me/orders/${id}`, { method: 'PATCH', auth: true, body: { status } }) } catch { load() }
+    try {
+      await api(`/me/orders/${id}`, { method: 'PATCH', auth: true, body: { status } })
+    } catch (e) {
+      // Say why it snapped back, instead of letting the badge flip silently.
+      setOrders(previous)
+      Alert.alert('Could not update that order', e.message)
+    }
   }
 
   if (loading) return <Center><ActivityIndicator color={colors.ink} size="large" /></Center>
@@ -295,7 +325,17 @@ function OrdersPanel() {
       contentContainerStyle={{ padding: 16 }}
       data={orders}
       keyExtractor={(o) => o.id}
-      ListEmptyComponent={<Text style={styles.muted}>No orders yet. Share your shop to get your first sale!</Text>}
+      // The panel loads once on mount, so a seller alerted about a new order
+      // needs a way to pull the list forward without restarting the app.
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshNow} tintColor={colors.ink} />}
+      ListEmptyComponent={error
+        ? (
+          <View>
+            <Text style={[styles.muted, { color: colors.danger }]}>{error}</Text>
+            <Pressable onPress={refreshNow} style={{ paddingVertical: 14 }}><Text style={styles.link}>Try again</Text></Pressable>
+          </View>
+        )
+        : <Text style={styles.muted}>No orders yet. Share your shop to get your first sale!</Text>}
       renderItem={({ item }) => {
         const paid = item.status === 'paid'
         return (
@@ -331,6 +371,7 @@ function SettingsPanel() {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState(null)
   const [locating, setLocating] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   const useMyLocation = async () => {
     setMsg(null); setLocating(true)
@@ -397,7 +438,62 @@ function SettingsPanel() {
 
       {msg ? <Text style={[styles.muted, { color: msg === 'Saved ✓' ? colors.success : colors.danger }]}>{msg}</Text> : null}
       <Button title="Save" loading={saving} onPress={save} style={{ marginTop: 8 }} />
+
+      <Text style={[styles.section, { marginTop: 28 }]}>Privacy</Text>
+      <Pressable onPress={() => Linking.openURL(PRIVACY_URL).catch(() => Alert.alert('Could not open', PRIVACY_URL))} style={{ paddingVertical: 14 }}>
+        <Text style={styles.link}>Privacy policy</Text>
+      </Pressable>
+
+      <Text style={[styles.section, { marginTop: 20, color: colors.danger }]}>Danger zone</Text>
+      <Text style={styles.help}>
+        Deleting your account removes your shop, your listings and your photos for good. Past orders are kept for records but stripped of customer details. This cannot be undone.
+      </Text>
+      <Button title="Delete my account" variant="danger" onPress={() => setConfirmingDelete(true)} style={{ marginTop: 8 }} />
+
+      <DeleteAccountModal visible={confirmingDelete} onClose={() => setConfirmingDelete(false)} />
     </ScrollView>
+  )
+}
+
+// Deleting is permanent, so it asks for the password rather than a single tap.
+function DeleteAccountModal({ visible, onClose }) {
+  const { logout } = useAuth()
+  const insets = useSafeAreaInsets()
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+
+  const confirm = async () => {
+    setErr(null); setBusy(true)
+    try {
+      await api('/me', { method: 'DELETE', auth: true, body: { password } })
+      await logout()
+      Alert.alert('Account deleted', 'Your shop and listings have been removed.')
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={styles.modal}>
+        <View style={[styles.modalHeader, { marginTop: insets.top }]}>
+          <Text style={styles.modalTitle}>Delete account</Text>
+          <Pressable onPress={onClose} hitSlop={12}><Text style={styles.close}>✕</Text></Pressable>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 48 }}>
+          <Text style={styles.help}>
+            This permanently removes your shop, your listings and your photos. Past orders are kept for records but stripped of customer details. This cannot be undone.
+          </Text>
+          <Field label="Your password" value={password} onChangeText={setPassword} secureTextEntry />
+          {err ? <Text style={[styles.muted, { color: colors.danger }]}>{err}</Text> : null}
+          <Button title="Delete permanently" variant="danger" loading={busy} onPress={confirm} style={{ marginTop: 8 }} />
+          <Button title="Cancel" variant="quiet" onPress={onClose} style={{ marginTop: 8 }} />
+        </ScrollView>
+      </View>
+    </Modal>
   )
 }
 

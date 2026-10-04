@@ -19,6 +19,7 @@ const VARIANTS = {
   accent:  { bg: colors.accent, fg: colors.onInk, border: 'transparent' },
   success: { bg: colors.success, fg: colors.onInk, border: 'transparent' },
   quiet:   { bg: 'transparent', fg: colors.ink, border: colors.ink },   // hairline outline
+  danger:  { bg: colors.danger, fg: colors.onInk, border: 'transparent' },
   ghost:   { bg: 'transparent', fg: colors.accent, border: 'transparent' }, // text-only
 }
 

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const defaultData = { sellers: [], products: [], orders: [] }
+const defaultData = { sellers: [], products: [], orders: [], reports: [] }
 
 // We keep the whole dataset as one in-memory JSON document (simple, fast for a
 // small marketplace) and persist it through a lowdb adapter:
@@ -19,7 +19,17 @@ class PostgresAdapter {
     // pg is imported lazily so local dev doesn't require it.
     this.ready = (async () => {
       const { default: pg } = await import('pg')
-      this.pool = new pg.Pool({ connectionString, ssl: { rejectUnauthorized: false } })
+      this.pool = new pg.Pool({
+        connectionString,
+        ssl: { rejectUnauthorized: false },
+        max: 3,
+        // Neon's free tier suspends after ~5 min idle and drops open sockets;
+        // close them ourselves first so we never use a dead connection.
+        idleTimeoutMillis: 10_000,
+      })
+      // Without this listener an idle-client error is an uncaught exception and
+      // takes the whole API down. Neon's autosuspend makes that a routine event.
+      this.pool.on('error', (err) => console.error('pg pool error:', err))
       await this.pool.query('CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb)')
     })()
   }
@@ -47,18 +57,39 @@ if (process.env.DATABASE_URL) {
 }
 
 export const db = new Low(adapter, defaultData)
-await db.read()
-if (!db.data) db.data = defaultData
-await db.write() // ensure the row/file exists
 
+// The first read can land while Neon is still waking from autosuspend. Retry
+// rather than crash-looping the service against a cold database.
+for (let attempt = 1; ; attempt++) {
+  try {
+    await db.read()
+    break
+  } catch (err) {
+    if (attempt >= 4) throw err
+    console.warn(`Database read failed (attempt ${attempt}), retrying…`, err.message)
+    await new Promise((r) => setTimeout(r, attempt * 2000))
+  }
+}
+const wasEmpty = !db.data
+if (wasEmpty) {
+  db.data = defaultData
+  await db.write() // first run only — create the row/file
+}
+
+// Writes persist the whole document, so two overlapping saves can interleave and
+// lose data. Chain them instead: each save waits for the one before it.
+let writeQueue = Promise.resolve()
 export async function save() {
-  await db.write()
+  writeQueue = writeQueue.then(() => db.write(), () => db.write())
+  await writeQueue
 }
 
 // ── tiny query helpers ──────────────────────────────────────────────
 export const sellers = () => db.data.sellers
 export const products = () => db.data.products
 export const orders = () => db.data.orders
+// Added after launch, so existing saved data won't have it.
+export const reports = () => (db.data.reports ||= [])
 
 export const findSellerByEmail = (email) =>
   db.data.sellers.find((s) => s.email.toLowerCase() === String(email).toLowerCase())

@@ -1,9 +1,9 @@
 {
-  "name": "tenga-backend",
+  "name": "earnoncampus-backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Tenga backend — API for the Tenga marketplace app (sellers, products, orders, Paynow, auth). The mobile app lives in ./mobile.",
+  "description": "EarnOnCampus backend — API for the EarnOnCampus campus marketplace (sellers, products, orders, manual EcoCash, auth). The mobile app lives in ./mobile.",
   "scripts": {
     "dev": "node server/index.js",
     "start": "cross-env NODE_ENV=production node server/index.js"

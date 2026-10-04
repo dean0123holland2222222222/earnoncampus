@@ -1,4 +1,4 @@
-# Tenga — Campus Launch Plan (your first 7 days)
+# EarnOnCampus — Campus Launch Plan (your first 7 days)
 
 The app is built. The only thing between here and money is **sellers and buyers
 actually using it.** This is the plan to get there on your own campus — the one
@@ -23,8 +23,8 @@ can actually deliver on campus. Easiest first products:
 - **Study help** — printing, typing assignments, past papers, tutoring
 - **A skill** — phone screen repair, graphic design, hair, nails
 
-Add 3–5 products with prices. Set your **WhatsApp number** and your **Paynow keys**
-(free at paynow.co.zw → Integrations). Now the marketplace has a real shop in it.
+Add 3–5 products with prices. Set your **WhatsApp number** and your **EcoCash number**
+in Settings. Now the marketplace has a real shop in it.
 
 ## Day 2–3 — Sign up 2–4 sellers you KNOW
 Don't cold-pitch strangers yet. Go to classmates / res-mates / friends who

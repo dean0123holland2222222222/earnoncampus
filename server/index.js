@@ -8,7 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sendEmail } from './email.js'
 import {
-  db, save, sellers, products, orders,
+  db, save, sellers, products, orders, reports,
   findSellerByEmail, findSellerBySlug, findSellerById,
   productsForSeller, ordersForSeller, isStoreLive,
 } from './db.js'
@@ -22,8 +22,8 @@ const app = express()
 // Hosted platforms (Render/Railway) put us behind a proxy; trust the first hop
 // so rate limiting and client IPs work correctly.
 app.set('trust proxy', 1)
-app.use(express.json())
-app.use(express.urlencoded({ extended: true }))
+app.use(express.json({ limit: '256kb' }))
+app.use(express.urlencoded({ extended: true, limit: '256kb' }))
 
 // ── Image uploads (product photos) ──────────────────────────────────────────
 // Production → ImageKit (free CDN, reachable in Zimbabwe, no card).
@@ -46,15 +46,29 @@ const uploadsDir = path.join(__dirname, '..', 'data', 'uploads')
 fs.mkdirSync(uploadsDir, { recursive: true })
 app.use('/uploads', express.static(uploadsDir))
 
-// Keep the file in memory so we can either push it to Cloudinary or write to disk.
+// Keep the file in memory so we can either push it to ImageKit or write to disk.
+// Only real photo formats are allowed: an SVG is a script that browsers execute,
+// so letting one through would host an XSS on our own image domain.
+const ALLOWED_IMAGE_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 6 * 1024 * 1024 }, // 6 MB
-  fileFilter: (req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
+  fileFilter: (req, file, cb) => cb(null, Boolean(ALLOWED_IMAGE_TYPES[file.mimetype])),
 })
 
+// The client controls both the filename and the declared type, so trust neither:
+// derive the extension from the bytes themselves.
+function sniffExtension(buffer) {
+  if (buffer.length > 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return '.jpg'
+  if (buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return '.png'
+  if (buffer.length > 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP') return '.webp'
+  return null
+}
+
 function saveUploadedImage(file) {
-  const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(file.originalname) || '.jpg'}`
+  const ext = sniffExtension(file.buffer)
+  if (!ext) return Promise.reject(Object.assign(new Error('Unsupported image format'), { status: 400 }))
+  const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`
   if (IMAGEKIT_ENABLED) {
     // `file` accepts a binary Buffer; ImageKit returns the hosted CDN url.
     return imagekit.upload({ file: file.buffer, fileName: name, folder: '/earnoncampus' }).then((res) => res.url)
@@ -73,8 +87,48 @@ const authLimiter = rateLimit({
   message: { error: 'Too many attempts. Please wait a few minutes and try again.' },
 })
 
+// A campus shares one WiFi gateway, so everyone looks like a single IP: keep the
+// global ceiling generous enough that a busy lecture hall never trips it.
+const globalLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 240,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please slow down and try again.' },
+})
+
+// The admin key is the only thing guarding every seller and buyer record, so
+// guessing attempts get a tight budget.
+const adminLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests.' },
+})
+
+// These two cost real money per call (Anthropic tokens, ImageKit storage).
+const costlyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Please wait a moment before trying that again.' },
+})
+
+app.use(globalLimiter)
+
 const PORT = process.env.PORT || 4000
-const BASE_URL = process.env.PUBLIC_BASE_URL || 'http://localhost:5173'
+const BASE_URL = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`
+
+// In production a missing env var must stop the boot, not silently degrade:
+// without ImageKit we'd write photos to Render's disk (wiped on every deploy)
+// and save localhost URLs into the database that can never be repaired.
+if (process.env.NODE_ENV === 'production') {
+  if (!IMAGEKIT_ENABLED) throw new Error('IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT are required in production.')
+  if (!process.env.PUBLIC_BASE_URL) throw new Error('PUBLIC_BASE_URL is required in production.')
+  if (!process.env.ADMIN_KEY) throw new Error('ADMIN_KEY is required in production.')
+}
 
 const TRIAL_DAYS = 14
 const SUBSCRIPTION_PRICE = 5 // USD / month — what each seller pays the platform
@@ -93,7 +147,20 @@ function uniqueSlug(name) {
   return slug
 }
 
+// Sellers type their number every which way — "077 123 4567", "+263 77 123 4567",
+// "0771234567". wa.me only accepts bare international digits, and a malformed
+// number silently breaks every order handoff for that shop, so normalise here.
+function normalizeWhatsapp(input) {
+  const digits = String(input ?? '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.startsWith('263')) return digits
+  if (digits.startsWith('0')) return `263${digits.slice(1)}`   // 0771234567 → 263771234567
+  if (digits.length === 9) return `263${digits}`               // 771234567  → 263771234567
+  return digits                                                // already international
+}
+
 function buildWhatsappLink(seller, order) {
+  if (!seller.whatsapp) return null
   const lines = order.items.map((i) => `• ${i.qty} x ${i.name} — $${(i.qty * i.price).toFixed(2)}`)
   const msg =
     `*New order — ${seller.businessName}*\n\n` +
@@ -200,11 +267,38 @@ app.put('/api/me', requireAuth, async (req, res) => {
   const b = req.body || {}
   const fields = ['businessName', 'tagline', 'whatsapp', 'location', 'hours', 'currency', 'category', 'ecocashNumber', 'ecocashName']
   for (const f of fields) if (b[f] !== undefined) s[f] = String(b[f]).trim()
+  if (b.whatsapp !== undefined) s.whatsapp = normalizeWhatsapp(b.whatsapp)
   if (b.deliveryFee !== undefined) s.deliveryFee = Math.max(0, Number(b.deliveryFee) || 0)
   if (b.lat !== undefined) s.lat = b.lat === null ? null : Number(b.lat)
   if (b.lng !== undefined) s.lng = b.lng === null ? null : Number(b.lng)
   await save()
   res.json({ seller: publicSeller(s), live: isStoreLive(s) })
+})
+
+// Delete the seller's account and everything personal in it. Google Play
+// requires an in-app path to this, and it must actually erase the data.
+// Orders are kept but stripped of personal details: the buyer's own order
+// history and the platform's sales totals shouldn't vanish with the shop.
+app.delete('/api/me', requireAuth, async (req, res) => {
+  const s = req.seller
+  const { password } = req.body || {}
+  if (!password || !(await verifyPassword(password, s.passwordHash))) {
+    return res.status(401).json({ error: 'Please enter your current password to delete your account.' })
+  }
+
+  const myProducts = products().filter((p) => p.sellerId === s.id)
+  for (const p of myProducts) products().splice(products().indexOf(p), 1)
+
+  for (const o of orders()) {
+    if (o.sellerId !== s.id) continue
+    o.customer = { name: 'Removed', phone: '', address: '', note: '' }
+    o.shopDeleted = true
+  }
+
+  sellers().splice(sellers().indexOf(s), 1)
+  await save()
+  console.log(`Account deleted: ${s.slug} (${myProducts.length} products removed)`)
+  res.json({ deleted: true })
 })
 
 app.get('/api/me/products', requireAuth, (req, res) => {
@@ -234,13 +328,14 @@ app.post('/api/me/products', requireAuth, async (req, res) => {
 })
 
 // Upload a product photo; returns a public URL to store on a product.
-app.post('/api/upload', requireAuth, upload.single('photo'), async (req, res) => {
+app.post('/api/upload', costlyLimiter, requireAuth, upload.single('photo'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No image uploaded (must be an image under 6 MB).' })
   try {
     const url = await saveUploadedImage(req.file)
     res.json({ url })
   } catch (err) {
     console.error('upload error:', err.message)
+    if (err.status === 400) return res.status(400).json({ error: 'That file is not a JPG, PNG or WebP photo.' })
     res.status(502).json({ error: 'Could not save the photo. Please try again.' })
   }
 })
@@ -275,7 +370,7 @@ app.put('/api/me/products/:id', requireAuth, async (req, res) => {
 })
 
 // AI: draft a description + category from a product name. Returns {} if AI is off.
-app.post('/api/me/assist', requireAuth, async (req, res) => {
+app.post('/api/me/assist', costlyLimiter, requireAuth, async (req, res) => {
   const name = String(req.body?.name || '').trim()
   if (!name) return res.status(400).json({ error: 'Enter a name first.' })
   const categories = Array.isArray(req.body?.categories) && req.body.categories.length ? req.body.categories : DEFAULT_CATEGORIES
@@ -324,14 +419,25 @@ app.get('/api/me/subscription', requireAuth, (req, res) => {
 
 // Admin auth: every /api/admin/* route requires the x-admin-key header.
 function requireAdmin(req, res, next) {
-  if (!process.env.ADMIN_KEY || req.headers['x-admin-key'] !== process.env.ADMIN_KEY) {
+  const expected = process.env.ADMIN_KEY
+  const given = req.headers['x-admin-key']
+  if (!expected || typeof given !== 'string' || !safeEqual(given, expected)) {
+    console.warn('Rejected admin request from', req.ip, req.method, req.path)
     return res.status(401).json({ error: 'Unauthorized.' })
   }
   next()
 }
 
+// Compare in constant time so the key can't be guessed character by character.
+function safeEqual(a, b) {
+  const bufA = Buffer.from(a)
+  const bufB = Buffer.from(b)
+  if (bufA.length !== bufB.length) return false
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
 // List all sellers with their plan status (for the admin screen).
-app.get('/api/admin/sellers', requireAdmin, (req, res) => {
+app.get('/api/admin/sellers', adminLimiter, requireAdmin, (req, res) => {
   const list = sellers()
     .map((s) => ({
       email: s.email,
@@ -350,7 +456,7 @@ app.get('/api/admin/sellers', requireAdmin, (req, res) => {
 })
 
 // All orders across every shop (for the admin overview), newest first.
-app.get('/api/admin/orders', requireAdmin, (req, res) => {
+app.get('/api/admin/orders', adminLimiter, requireAdmin, (req, res) => {
   const shopName = Object.fromEntries(sellers().map((s) => [s.id, s.businessName]))
   const all = orders()
   const list = all.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 100).map((o) => ({
@@ -368,7 +474,7 @@ app.get('/api/admin/orders', requireAdmin, (req, res) => {
 })
 
 // Operator activates/extends a seller after confirming their EcoCash payment.
-app.post('/api/admin/extend', requireAdmin, async (req, res) => {
+app.post('/api/admin/extend', adminLimiter, requireAdmin, async (req, res) => {
   const seller = findSellerByEmail(req.body?.email || '')
   if (!seller) return res.status(404).json({ error: 'Seller not found.' })
   const months = Math.max(1, Math.min(12, parseInt(req.body?.months, 10) || 1))
@@ -379,7 +485,7 @@ app.post('/api/admin/extend', requireAdmin, async (req, res) => {
 })
 
 // Suspend a seller (hide their shop immediately) — moderation.
-app.post('/api/admin/suspend', requireAdmin, async (req, res) => {
+app.post('/api/admin/suspend', adminLimiter, requireAdmin, async (req, res) => {
   const seller = findSellerByEmail(req.body?.email || '')
   if (!seller) return res.status(404).json({ error: 'Seller not found.' })
   seller.planExpiresAt = Date.now() - 1000
@@ -390,15 +496,27 @@ app.post('/api/admin/suspend', requireAdmin, async (req, res) => {
 // ════════════════════════ MARKETPLACE + PUBLIC STOREFRONTS ════════════════════════
 // Browse all live stores.
 app.get('/api/sellers', (req, res) => {
+  // Group the products once instead of rescanning the whole list per seller —
+  // this is the home screen, so every visitor pays for whatever it costs.
+  const availableBySeller = new Map()
+  for (const p of products()) {
+    if (p.available === false) continue
+    const forSeller = availableBySeller.get(p.sellerId)
+    if (forSeller) forSeller.push(p)
+    else availableBySeller.set(p.sellerId, [p])
+  }
   const list = sellers()
-    .filter((s) => isStoreLive(s) && productsForSeller(s.id).some((p) => p.available !== false))
-    .map((s) => ({
-      slug: s.slug, businessName: s.businessName, tagline: s.tagline, category: s.category || 'Other',
-      location: s.location, lat: s.lat ?? null, lng: s.lng ?? null,
-      productCount: productsForSeller(s.id).filter((p) => p.available !== false).length,
-      sample: productsForSeller(s.id).filter((p) => p.available !== false).slice(0, 3).map((p) => p.emoji),
-      cover: (productsForSeller(s.id).filter((p) => p.available !== false && p.image)[0] || {}).image || null,
-    }))
+    .filter((s) => isStoreLive(s) && availableBySeller.has(s.id))
+    .map((s) => {
+      const mine = availableBySeller.get(s.id)
+      return {
+        slug: s.slug, businessName: s.businessName, tagline: s.tagline, category: s.category || 'Other',
+        location: s.location, lat: s.lat ?? null, lng: s.lng ?? null,
+        productCount: mine.length,
+        sample: mine.slice(0, 3).map((p) => p.emoji),
+        cover: (mine.find((p) => p.image) || {}).image || null,
+      }
+    })
     .sort((a, b) => a.businessName.localeCompare(b.businessName))
   res.json({ sellers: list })
 })
@@ -421,11 +539,13 @@ app.get('/api/store/:slug', (req, res) => {
 // Place an order. Payment is manual: the buyer sends EcoCash to the seller's
 // number and confirms on WhatsApp. We record the order (status "pending") and
 // return the seller's EcoCash details + a WhatsApp handoff link.
-app.post('/api/store/:slug/order', async (req, res) => {
+app.post('/api/store/:slug/order', costlyLimiter, async (req, res) => {
   const s = findSellerBySlug(req.params.slug)
   if (!s || !isStoreLive(s)) return res.status(404).json({ error: 'Store not found.' })
-  const { items = [], customer = {} } = req.body || {}
-  if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'Your cart is empty.' })
+  const body = req.body && typeof req.body === 'object' ? req.body : {}
+  const items = Array.isArray(body.items) ? body.items : []
+  const customer = body.customer && typeof body.customer === 'object' ? body.customer : {}
+  if (items.length === 0) return res.status(400).json({ error: 'Your cart is empty.' })
   if (items.length > 100) return res.status(400).json({ error: 'Too many items in one order.' })
 
   // Whitelist + bound customer fields — never store arbitrary client-sent keys/lengths.
@@ -440,7 +560,9 @@ app.post('/api/store/:slug/order', async (req, res) => {
 
   const byId = Object.fromEntries(productsForSeller(s.id).map((p) => [p.id, p]))
   const lineItems = []
-  for (const { id, qty } of items) {
+  for (const item of items) {
+    if (!item || typeof item !== 'object') return res.status(400).json({ error: 'That order looks malformed. Please try again.' })
+    const { id, qty } = item
     const p = byId[id]
     if (!p || p.available === false) return res.status(400).json({ error: 'An item is no longer available.' })
     lineItems.push({ id, name: p.name, price: p.price, qty: Math.max(1, Math.min(50, parseInt(qty, 10) || 1)) })
@@ -462,11 +584,81 @@ app.post('/api/store/:slug/order', async (req, res) => {
   })
 })
 
+// ════════════════════════ REPORTS (user-generated content) ════════════════════════
+// Buyers can flag a shop or a listing. Play's UGC policy expects this, and it's
+// the backstop for when AI moderation is off or lets something through.
+const REPORT_REASONS = ['scam', 'offensive', 'illegal', 'not-as-described', 'other']
+
+app.post('/api/report', costlyLimiter, async (req, res) => {
+  const { slug, productId = '', reason = 'other', detail = '' } = req.body || {}
+  const seller = findSellerBySlug(String(slug || ''))
+  if (!seller) return res.status(404).json({ error: 'Shop not found.' })
+
+  const report = {
+    id: newId(),
+    sellerId: seller.id,
+    shop: seller.businessName,
+    productId: String(productId).slice(0, 40),
+    reason: REPORT_REASONS.includes(reason) ? reason : 'other',
+    detail: String(detail).replace(/\s+/g, ' ').trim().slice(0, 500),
+    status: 'open',
+    createdAt: Date.now(),
+  }
+  reports().push(report)
+  await save()
+  console.warn(`Report filed against ${seller.slug}: ${report.reason}`)
+  res.json({ received: true })
+})
+
+// Operator view of what's been reported.
+app.get('/api/admin/reports', adminLimiter, requireAdmin, (req, res) => {
+  const list = reports().slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 200)
+  res.json({ reports: list, openCount: reports().filter((r) => r.status === 'open').length })
+})
+
+// Dismiss a report once it's been dealt with (suspending the seller is separate).
+app.post('/api/admin/reports/:id/resolve', adminLimiter, requireAdmin, async (req, res) => {
+  const r = reports().find((x) => x.id === req.params.id)
+  if (!r) return res.status(404).json({ error: 'Report not found.' })
+  r.status = 'resolved'
+  await save()
+  res.json({ id: r.id, status: r.status })
+})
+
+// Remove a single listing without suspending the whole shop.
+app.delete('/api/admin/products/:id', adminLimiter, requireAdmin, async (req, res) => {
+  const i = products().findIndex((p) => p.id === req.params.id)
+  if (i === -1) return res.status(404).json({ error: 'Product not found.' })
+  const [removed] = products().splice(i, 1)
+  await save()
+  console.warn(`Admin removed listing "${removed.name}" (${removed.id})`)
+  res.json({ removed: removed.id })
+})
+
 // API-only backend. The frontend is the React Native app in ./mobile.
 app.get('/', (req, res) => res.json({ service: 'earnoncampus-api', status: 'ok' }))
 
 // Operator admin screen (self-contained page; all actions require the admin key).
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'admin.html')))
+
+// ── Last line of defence ────────────────────────────────────────────────────
+// Express 4 doesn't catch rejections from async handlers, and an uncaught one
+// takes the whole process down (a ~40s outage while Render restarts). Anything
+// that slips past a route's own validation lands here instead.
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  if (err instanceof multer.MulterError) {
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'That photo is too large — please keep it under 6 MB.' : 'That photo could not be uploaded.'
+    return res.status(413).json({ error: msg })
+  }
+  console.error('Unhandled error:', req.method, req.path, err)
+  if (res.headersSent) return
+  res.status(500).json({ error: 'Something went wrong. Please try again.' })
+})
+
+// A rejected promise outside a request (a background save, a pg pool hiccup)
+// must be logged, never fatal — the marketplace stays up.
+process.on('unhandledRejection', (err) => console.error('Unhandled promise rejection:', err))
+process.on('uncaughtException', (err) => console.error('Uncaught exception:', err))
 
 app.listen(PORT, () => {
   console.log(`EarnOnCampus API listening on http://localhost:${PORT}`)

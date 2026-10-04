@@ -1,4 +1,4 @@
-# Tenga app — how to run it & publish to the Play Store
+# EarnOnCampus app — how to run it & publish to the Play Store
 
 The app (this `mobile/` folder) talks to the backend in `../server`. You run **both**:
 the backend on your PC, and the app on your phone via **Expo Go**.
@@ -9,7 +9,7 @@ the backend on your PC, and the app on your phone via **Expo Go**.
 
 ### 1. Start the backend (PC)
 ```bash
-cd ..            # into the tenga/ root
+cd ..            # into the project root (the folder is still named tenga/)
 npm start        # or: npm run dev
 ```
 It listens on port 4000. The platform starts empty — no demo shops or accounts.
@@ -35,11 +35,11 @@ Every code change reloads instantly.
 
 ## B. Test the seller side
 - Tap the **🏪 Sell** tab → **Create a shop** (register with your email).
-- Add products, set your WhatsApp number, paste your Paynow keys in **Settings**.
+- Add products, then set your **WhatsApp number** and your **EcoCash number** in **Settings**.
 - Your shop now appears in the **🛒 Shops** tab for buyers.
 
-> Real payments need Paynow credentials (free at paynow.co.zw → Integrations).
-> Without them the app works everywhere except the final "Pay" step.
+> Buyers pay by EcoCash straight to the number you set in Settings — nothing else to
+> set up. Leave it blank and the shop still takes orders, but shows no payment number.
 
 ---
 
@@ -57,7 +57,7 @@ eas build:configure
 
 ### 2. Set the production API URL
 Deploy the backend (Render/Railway), then in `src/config.js` set `PROD_API_URL`
-to that URL (e.g. `https://api.tenga.co.zw`).
+to that URL (currently `https://earnoncampus.onrender.com`).
 
 ### 3. Build an Android app
 ```bash
@@ -79,7 +79,7 @@ link EAS prints.
 ## What's where
 - `App.js` — navigation (Shops tab + Sell tab)
 - `src/screens/MarketplaceScreen.js` — browse all shops
-- `src/screens/StoreScreen.js` — one shop: cart, checkout, Paynow, confirmation
+- `src/screens/StoreScreen.js` — one shop: cart, checkout, EcoCash details, reporting
 - `src/screens/AuthScreen.js` — seller register / login
 - `src/screens/Dashboard.js` — seller: products, orders, settings, subscription
 - `src/api.js`, `src/auth.js`, `src/config.js` — networking & session

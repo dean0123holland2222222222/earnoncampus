@@ -17,6 +17,8 @@ export default function MarketplaceScreen({ navigation }) {
   const [query, setQuery] = useState('')
   const [cat, setCat] = useState(null)
   const [loc, setLoc] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [slowStart, setSlowStart] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -27,10 +29,20 @@ export default function MarketplaceScreen({ navigation }) {
       setError(e.message)
     } finally {
       setLoading(false)
+      setRefreshing(false)
     }
   }, [])
 
   useFocusEffect(useCallback(() => { load() }, [load]))
+
+  // The free backend naps, so a first load can genuinely take ~30-60s. A bare
+  // spinner for that long reads as a hang and gets the app uninstalled; after a
+  // few seconds, explain the wait.
+  useEffect(() => {
+    if (!loading) return
+    const t = setTimeout(() => setSlowStart(true), 4000)
+    return () => clearTimeout(t)
+  }, [loading])
 
   // Ask for location once so we can sort shops by nearest.
   useEffect(() => {
@@ -59,7 +71,16 @@ export default function MarketplaceScreen({ navigation }) {
   const openStore = useCallback((slug, name) => navigation.navigate('Store', { slug, name }), [navigation])
 
   if (loading) {
-    return <View style={styles.center}><ActivityIndicator color={colors.ink} /></View>
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.ink} />
+        {slowStart ? (
+          <Text variant="caption" center style={{ marginTop: space.md, paddingHorizontal: space.xl }}>
+            Waking up the server — the first open of the day can take up to a minute.
+          </Text>
+        ) : null}
+      </View>
+    )
   }
 
   return (
@@ -68,7 +89,7 @@ export default function MarketplaceScreen({ navigation }) {
       contentContainerStyle={{ paddingBottom: space.xxxl }}
       data={filtered}
       keyExtractor={(s) => s.slug}
-      refreshControl={<RefreshControl refreshing={false} onRefresh={load} tintColor={colors.muted} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load() }} tintColor={colors.muted} />}
       keyboardShouldPersistTaps="handled"
       ItemSeparatorComponent={Divider}
       ListHeaderComponent={

@@ -28,7 +28,7 @@ Everything here is free. You'll create a few accounts; I've built the code to us
    - **Start command:** `npm start`
    - **Instance type:** Free
 3. Add the environment variables (Step 4) and deploy. Render gives you a public URL
-   like `https://earnoncampus-api.onrender.com`.
+   like `https://earnoncampus.onrender.com`.
 
 ## Step 4 — Environment variables (set on Render)
 | Variable | Value |
@@ -36,10 +36,10 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | `DATABASE_URL` | from Neon (Step 1) |
 | `IMAGEKIT_PUBLIC_KEY` / `IMAGEKIT_PRIVATE_KEY` / `IMAGEKIT_URL_ENDPOINT` | from ImageKit (Step 2) |
 | `JWT_SECRET` | a long random string (e.g. run `openssl rand -hex 32`) |
-| `PUBLIC_BASE_URL` | your Render URL, e.g. `https://earnoncampus-api.onrender.com` |
+| `PUBLIC_BASE_URL` | your Render URL, e.g. `https://earnoncampus.onrender.com` |
 | `NODE_ENV` | `production` |
 | `ADMIN_KEY` | a secret for the `/admin` console |
-| `OPERATOR_ECOCASH_NUMBER` / `OPERATOR_WHATSAPP` | your EcoCash number for seller subscriptions (e.g. `0786881635` / `263786881635`) |
+| `OPERATOR_ECOCASH_NUMBER` / `OPERATOR_WHATSAPP` | your EcoCash number for seller subscriptions (e.g. `07XXXXXXXX` / `2637XXXXXXXX`) |
 | `ANTHROPIC_API_KEY` | optional — enables AI moderation + listing helper (Claude Haiku). Blank = AI off |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails |
 
@@ -51,7 +51,7 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 ## Step 5 — Point the app at the live backend
 In `mobile/src/config.js`, set:
 ```js
-const PROD_API_URL = 'https://earnoncampus-api.onrender.com' // your Render URL
+const PROD_API_URL = 'https://earnoncampus.onrender.com' // your Render URL
 ```
 (no `/api` — the code adds it).
 
@@ -68,10 +68,21 @@ install it directly (they may need to allow "install from unknown sources").
 
 ## Step 7 — Google Play (when the APK pilot looks good)
 1. Create a **Google Play Developer account** ($25 one-time) at play.google.com/console.
-2. Host `PRIVACY.md` somewhere public (e.g. GitHub Pages) and note the URL.
+2. **Turn on GitHub Pages** for this repo: Settings → Pages → source `main` branch,
+   folder `/docs`. That publishes the two pages Google Play requires:
+   - privacy policy → `https://<user>.github.io/earnoncampus/privacy.html`
+   - account deletion → `https://<user>.github.io/earnoncampus/delete-account.html`
+
+   These URLs are already referenced in `mobile/src/config.js`, so if your Pages
+   URL differs, update that file too.
 3. Build the store bundle: `eas build -p android --profile production` → gives an `.aab`.
 4. In Play Console: create the app → upload the `.aab` → fill the listing
    (name "EarnOnCampus", description, screenshots, the privacy policy URL) → submit for review (1–3 days).
+5. **Data safety form** — declare what the app actually collects, or the listing
+   can be pulled later: email address, name, phone number, physical address
+   (delivery), photos, approximate location (seller shop pin), app interactions.
+   Say data is encrypted in transit, that users can request deletion, and paste
+   the deletion URL from step 2.
 
 ---
 

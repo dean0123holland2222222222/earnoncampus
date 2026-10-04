@@ -36,7 +36,8 @@ export const colors = {
   surface: '#FFFFFF',  // used sparingly (modals, inputs on paper)
   ink: '#1A1613',      // near-black, warm — primary text & fills
   inkSoft: '#57534E',  // secondary text
-  muted: '#A8A29E',    // tertiary text / captions / placeholders
+  muted: '#6B6560',    // tertiary text / captions / placeholders (AA on bg; the
+                       // old #A8A29E was ~2.2:1 and vanished in Zim daylight)
   hairline: '#E7E4E0', // thin rules & dividers
   accent: '#C2410C',   // burnt orange — used sparingly
   accentWash: '#F7EDE7',// faint accent tint for rare fills

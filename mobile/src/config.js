@@ -8,7 +8,7 @@
 //
 // In production, set PROD_API_URL to your deployed backend (e.g. https://api.tenga.co.zw).
 
-const DEV_LAN_IP = '192.168.1.159' // your PC's IPv4 (auto-detected; update if your WiFi changes)
+const DEV_LAN_IP = '192.168.1.65' // your PC's IPv4 (auto-detected; update if your WiFi changes)
 const DEV_PORT = 4000
 
 const PROD_API_URL = 'https://earnoncampus.onrender.com' // live Render backend
@@ -20,3 +20,9 @@ export const API_BASE_URL = __DEV__
 // Where people download the app (used in "Share my shop" messages).
 // Replace with your real Play Store URL once published.
 export const APP_LINK = 'https://play.google.com/store/apps/details?id=zw.co.earnoncampus.app'
+
+// Google Play requires a reachable privacy policy and a public account-deletion
+// page. Both are served from the /docs folder via GitHub Pages — turn Pages on
+// for this repo (Settings → Pages → main branch, /docs) before submitting.
+export const PRIVACY_URL = 'https://dean0123holland2222222222.github.io/earnoncampus/privacy.html'
+export const DELETE_ACCOUNT_URL = 'https://dean0123holland2222222222.github.io/earnoncampus/delete-account.html'

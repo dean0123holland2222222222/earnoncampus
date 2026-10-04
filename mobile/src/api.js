@@ -14,7 +14,14 @@ function fetchWithTimeout(url, opts, ms) {
 // The free-tier backend naps after 15 idle minutes and takes ~30–50s to wake.
 // So: try once quickly; if that fails, retry with a window long enough to
 // cover a cold start. JSON requests get shorter windows than photo uploads.
+//
+// Only reads are retried. A timeout does NOT mean the server missed the
+// request — on a slow link it usually arrived and the reply was lost — so
+// replaying a POST would place the same order twice. Writes get one attempt
+// with the full cold-start window instead.
 async function resilientFetch(url, opts, { firstMs, retryMs }) {
+  const isRead = !opts.method || opts.method === 'GET'
+  if (!isRead) return fetchWithTimeout(url, opts, retryMs)
   try {
     return await fetchWithTimeout(url, opts, firstMs)
   } catch {
@@ -36,12 +43,15 @@ export async function api(path, { method = 'GET', body, auth = false } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     }, { firstMs: 20000, retryMs: 70000 })
   } catch {
-    throw new Error('Cannot reach the server. Check your internet and try again in a moment.')
+    // No reply at all — the phone is offline or the server never answered.
+    throw Object.assign(new Error('Cannot reach the server. Check your internet and try again in a moment.'), { offline: true })
   }
 
   let data = {}
   try { data = await res.json() } catch { /* empty body */ }
-  if (!res.ok) throw new Error(data.error || 'Something went wrong.')
+  // Callers need the status to tell "your session ended" (sign out) apart from
+  // "the network failed" (keep the session and retry).
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status })
   return data
 }
 

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, FlatList, Image, Linking, Modal, Pressable, ScrollView, View, StyleSheet } from 'react-native'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, Alert, FlatList, Image, Linking, Modal, Pressable, ScrollView, View, StyleSheet } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from '../api'
 import { Button, Field, Text, Divider } from '../ui'
@@ -7,16 +7,30 @@ import { colors, space, radius } from '../theme'
 
 const money = (n) => `$${Number(n).toFixed(2)}`
 
+// Plenty of cheap Android handsets have no WhatsApp installed. openURL rejects
+// there, and unhandled that leaves the buyer tapping a button that does nothing.
+async function openWhatsapp(url) {
+  try {
+    await Linking.openURL(url)
+  } catch {
+    Alert.alert('WhatsApp not available', 'Your order is saved. Install WhatsApp, or contact the seller directly to confirm it.')
+  }
+}
+
 export default function StoreScreen({ route }) {
   const { slug } = route.params
   const [store, setStore] = useState(null)
   const [error, setError] = useState(null)
   const [cart, setCart] = useState({})
   const [checkoutOpen, setCheckoutOpen] = useState(false)
+  const [reporting, setReporting] = useState(false)
 
-  useEffect(() => {
+  const loadStore = useCallback(() => {
+    setError(null)
     api(`/store/${slug}`).then(setStore).catch((e) => setError(e.message))
   }, [slug])
+
+  useEffect(() => { loadStore() }, [loadStore])
 
   const add = (id) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + 1 }))
   const remove = (id) => setCart((c) => {
@@ -32,7 +46,14 @@ export default function StoreScreen({ route }) {
   const deliveryFee = Number(store?.business?.deliveryFee) || 0
   const total = subtotal + deliveryFee
 
-  if (error) return <View style={styles.center}><Text variant="serifSm" center color={colors.muted}>{error}</Text></View>
+  if (error) {
+    return (
+      <View style={styles.center}>
+        <Text variant="serifSm" center color={colors.muted}>{error}</Text>
+        <Button title="Try again" variant="quiet" style={{ marginTop: space.lg }} onPress={loadStore} />
+      </View>
+    )
+  }
   if (!store) return <View style={styles.center}><ActivityIndicator color={colors.ink} /></View>
 
   const meta = [store.business.location, store.business.hours].filter(Boolean).join('  ·  ')
@@ -55,6 +76,11 @@ export default function StoreScreen({ route }) {
           </View>
         }
         ListEmptyComponent={<View style={styles.center}><Text variant="serifSm" center color={colors.muted}>No items yet.</Text></View>}
+        ListFooterComponent={
+          <Pressable onPress={() => setReporting(true)} style={styles.reportRow} hitSlop={8}>
+            <Text variant="caption" center color={colors.muted}>Something wrong with this shop? Report it</Text>
+          </Pressable>
+        }
         renderItem={({ item }) => {
           const isService = item.type === 'service'
           const wa = store.business.whatsapp
@@ -76,7 +102,12 @@ export default function StoreScreen({ route }) {
               </View>
               <View style={{ marginLeft: space.lg }}>
                 {isService ? (
-                  wa ? <MiniBtn label="Ask" tone="quiet" onPress={ask} /> : <MiniBtn label="Book" onPress={() => add(item.id)} />
+                  // A service is priced "from $X", so it must never go through
+                  // checkout at that figure — the buyer would be told to send
+                  // $5 for a job the seller charges $15 for. Services are always
+                  // an enquiry; the price is agreed between the two of them.
+                  wa ? <MiniBtn label="Ask" tone="quiet" onPress={ask} />
+                    : <Text variant="caption" color={colors.muted} style={{ maxWidth: 96, textAlign: 'right' }}>Ask the shop to book</Text>
                 ) : cart[item.id] ? (
                   <View style={styles.stepper}>
                     <Pressable onPress={() => remove(item.id)} style={styles.step} hitSlop={6}><Text variant="body" color={colors.ink}>−</Text></Pressable>
@@ -111,7 +142,77 @@ export default function StoreScreen({ route }) {
         total={total}
         onPaid={() => { setCart({}); setCheckoutOpen(false) }}
       />
+
+      <ReportModal visible={reporting} slug={slug} shopName={store.business.name} onClose={() => setReporting(false)} />
     </View>
+  )
+}
+
+// Buyers need a way to flag a shop: it's what Google Play expects of any app
+// hosting listings people write themselves, and it's the backstop for anything
+// the automatic check lets through.
+const REPORT_REASONS = [
+  { key: 'scam', label: 'Scam or fraud' },
+  { key: 'not-as-described', label: 'Not as described' },
+  { key: 'offensive', label: 'Offensive content' },
+  { key: 'illegal', label: 'Illegal items' },
+  { key: 'other', label: 'Something else' },
+]
+
+function ReportModal({ visible, slug, shopName, onClose }) {
+  const insets = useSafeAreaInsets()
+  const [reason, setReason] = useState('scam')
+  const [detail, setDetail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+  const [sent, setSent] = useState(false)
+
+  const submit = async () => {
+    setErr(null); setBusy(true)
+    try {
+      await api('/report', { method: 'POST', body: { slug, reason, detail } })
+      setSent(true)
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const close = () => { setSent(false); setDetail(''); setReason('scam'); setErr(null); onClose() }
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl }}>
+          {sent ? (
+            <>
+              <Text variant="title" center>Thank you.</Text>
+              <Text variant="body" center style={{ marginTop: space.md }}>
+                We've received your report about {shopName} and will look into it.
+              </Text>
+              <Button title="Done" style={{ marginTop: space.xl }} onPress={close} />
+            </>
+          ) : (
+            <>
+              <Text variant="title">Report {shopName}</Text>
+              <Text variant="caption" style={{ marginTop: space.sm }}>Tell us what's wrong. Reports are private and reviewed by EarnOnCampus.</Text>
+              <View style={{ marginTop: space.lg }}>
+                {REPORT_REASONS.map((r) => (
+                  <Pressable key={r.key} onPress={() => setReason(r.key)} style={[styles.reasonRow, reason === r.key && styles.reasonRowActive]}>
+                    <Text variant="body" color={reason === r.key ? colors.onInk : colors.ink}>{r.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Field label="Anything else? (optional)" value={detail} onChangeText={setDetail} multiline placeholder="What happened?" />
+              {err ? <Text variant="caption" color={colors.danger}>{err}</Text> : null}
+              <Button title="Send report" loading={busy} style={{ marginTop: space.md }} onPress={submit} />
+              <Button title="Cancel" variant="quiet" style={{ marginTop: space.sm }} onPress={close} />
+            </>
+          )}
+        </ScrollView>
+      </View>
+    </Modal>
   )
 }
 
@@ -176,8 +277,14 @@ function CheckoutModal({ visible, onClose, slug, store, cart, itemsById, subtota
                 Message the seller on WhatsApp to arrange payment ({money(result?.total || total)}).
               </Text>
             )}
-            <Button title="Send order on WhatsApp" variant="success" style={{ marginTop: space.xl }}
-              onPress={() => result?.whatsappUrl && Linking.openURL(result.whatsappUrl)} />
+            {result?.whatsappUrl ? (
+              <Button title="Send order on WhatsApp" variant="success" style={{ marginTop: space.xl }}
+                onPress={() => openWhatsapp(result.whatsappUrl)} />
+            ) : (
+              <Text variant="body" center style={{ marginTop: space.xl }}>
+                Your order is saved (ref {result?.reference}). This shop has no WhatsApp number yet — keep this reference and contact them directly.
+              </Text>
+            )}
             <Text variant="caption" center style={{ marginTop: space.sm }}>Send proof of payment so they confirm &amp; deliver.</Text>
             <Button title="Done" variant="quiet" style={{ marginTop: space.md }} onPress={onPaid} />
           </ScrollView>
@@ -222,6 +329,9 @@ function SummaryRow({ label, value, bold }) {
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxxl, backgroundColor: colors.bg, minHeight: 220 },
+  reportRow: { paddingVertical: space.xl, paddingHorizontal: space.xl },
+  reasonRow: { paddingVertical: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, borderWidth: 1, borderColor: colors.hairline, marginBottom: space.sm },
+  reasonRowActive: { backgroundColor: colors.ink, borderColor: colors.ink },
   header: { paddingHorizontal: space.xl, paddingTop: space.xl, paddingBottom: space.lg },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: space.lg, paddingHorizontal: space.xl },
   thumb: { width: 56, height: 56, borderRadius: radius.sm, backgroundColor: colors.accentWash, marginRight: space.lg },

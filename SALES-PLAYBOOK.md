@@ -1,4 +1,4 @@
-# Tenga — Sales Playbook
+# EarnOnCampus — Sales Playbook
 
 You have the product. This is how it turns into money. Read it once, then act on it.
 **The build is done. The only thing between you and your first dollar is sending messages.**
@@ -9,7 +9,7 @@ You have the product. This is how it turns into money. Read it once, then act on
 
 > *"I build small businesses a simple online store where your customers can order and **pay you online with EcoCash** — and the order comes straight to your WhatsApp. No more 'inbox me to pay'. You get your own link to put on your WhatsApp status, Facebook and Instagram."*
 
-The money goes into **their** EcoCash/Paynow account. You never touch it. Say this early — it kills the trust objection.
+The money goes into **their** EcoCash account. You never touch it. Say this early — it kills the trust objection.
 
 ## 2. Pricing
 
@@ -50,16 +50,16 @@ WhatsApp/social vendors advertise openly. Go where they already are:
 
 - **"I already have Facebook/Instagram."** → "Perfect — keep those. But customers can't *pay* you there. This is the link you put in your bio so they pay instantly. It works *with* your Facebook."
 - **"It's too expensive."** → "It's $30 once. You'll make that back in your first few extra orders — and it saves you the time of chasing payments."
-- **"I don't trust online payment."** → "It's Paynow — the same system big Zim companies use. The money goes straight into *your* EcoCash. I never touch it."
+- **"I don't trust online payment."** → "There's no online payment system involved. The app just shows the buyer your EcoCash number and they send you the money directly, exactly like they do now. The difference is the order lands in your WhatsApp already itemised."
 - **"Let me think about it."** → "No problem. Let me just build the free demo with your menu so you can actually see it — decide after." (Always move to the demo. The demo closes.)
 
 ## 6. Your first week (do this, in order)
 
-- [ ] Get **your own Paynow account** (free) so the demo takes real money: paynow.co.zw → register → Integrations.
+- [ ] Make sure your **EcoCash number** is set on your shop's Settings page, so the demo shows a real payment number.
 - [ ] Deploy the Mai Tendai demo somewhere public (Render/Railway) so you have a **live link to show**.
 - [ ] Make a list of **20 prospects** from Facebook/Instagram (paste names + links in a notes file).
 - [ ] Send **10 cold messages** using the script above. Then 10 more tomorrow.
-- [ ] First interested vendor → build their store free (edit `business.js`, deploy) → send the link → ask for the $30.
+- [ ] First interested vendor → set their shop up free in the app (register, add their products) → send the link → ask for the $30.
 - [ ] Get a **screenshot/testimonial** from client #1. Use it in every future pitch.
 
 ## 7. Mindset

@@ -19,9 +19,14 @@ export function AuthProvider({ children }) {
           const { seller } = await api('/me', { auth: true })
           setSeller(seller)
         }
-      } catch {
-        await AsyncStorage.removeItem(TOKEN_KEY)
-        setAuthToken(null)
+      } catch (err) {
+        // Only sign out when the server actually rejected the session. A
+        // timeout on a weak campus signal must never throw away a seller's
+        // login — they'd be stranded on the register screen.
+        if (err?.status === 401 || err?.status === 403) {
+          await AsyncStorage.removeItem(TOKEN_KEY)
+          setAuthToken(null)
+        }
       } finally {
         setLoading(false)
       }

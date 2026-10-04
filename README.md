@@ -1,22 +1,28 @@
-# Tenga 🛒
+# EarnOnCampus 🎓
 
-**A marketplace app for small Zimbabwean sellers.** Sellers create a shop, list
-products, and get paid online with **EcoCash / OneMoney / card via Paynow**;
-buyers browse every shop and order in-app. Paid orders land in the seller's
-**WhatsApp**. The platform earns from a small **monthly seller subscription** —
-buyers always pay sellers directly (Tenga never touches their money).
+**A campus marketplace for student sellers in Zimbabwe.** Sellers create a shop,
+list products and services, and get paid **directly via EcoCash** — the app shows
+the buyer the seller's own EcoCash number and hands the order off to the seller's
+**WhatsApp**. EarnOnCampus never touches the money. The platform earns from a
+small **monthly seller subscription** ($5), also paid by EcoCash and activated
+manually by the operator.
+
+> The folder is still named `tenga`, the project's original name. Only the name
+> changed — this is EarnOnCampus.
 
 ## Repo layout
 
 ```
 tenga/
 ├── server/          Backend API (Express + lowdb)
-│   ├── index.js     Routes: auth, sellers, products, orders, storefronts, subscriptions
+│   ├── index.js     Routes: auth, sellers, products, orders, storefronts, reports, admin
 │   ├── auth.js      JWT + bcrypt; production JWT_SECRET guard
-│   ├── paynow.js    Paynow integration (per-seller credentials)
+│   ├── ai.js        Listing moderation + listing helper (Claude; optional)
 │   ├── email.js     Password-reset emails (Resend, or console in dev)
-│   └── db.js        JSON database (sellers / products / orders)
-├── data/db.json     The database file (created on first run)
+│   ├── admin.html   Operator console, served at /admin
+│   └── db.js        Data store: Postgres in production, data/db.json locally
+├── data/db.json     The local database file (created on first run)
+├── docs/            Public web pages (privacy policy, account deletion) for GitHub Pages
 ├── mobile/          The React Native (Expo) app — see mobile/RUNNING.md
 ├── .env             Backend config (copy from .env.example)
 └── SALES-PLAYBOOK.md  How to find and sign up sellers
@@ -26,9 +32,15 @@ tenga/
 
 ```bash
 npm install
-cp .env.example .env      # then set JWT_SECRET (and optionally Paynow / Resend)
+cp .env.example .env      # then set JWT_SECRET and ADMIN_KEY
 npm run dev               # API on http://localhost:4000   (npm start = production mode)
 ```
+
+Everything else in `.env` is optional in development: leave `DATABASE_URL`,
+`IMAGEKIT_*`, `ANTHROPIC_API_KEY` and `RESEND_API_KEY` blank and the app stores
+data in `data/db.json`, photos in `data/uploads`, skips AI moderation, and prints
+reset codes to the console. **In production all of them are required and the
+server refuses to boot without them.**
 
 The platform starts empty — the first shop is one a real seller creates.
 
@@ -39,17 +51,32 @@ in development, and publish to the Google Play Store via EAS.
 
 ## How money flows
 
-- **Buyer → Seller:** each seller enters their own Paynow keys (in the app's
-  Settings); checkout uses those, so funds go straight to the seller.
-- **Seller → Platform (you):** sellers pay a monthly subscription via the
-  platform's own Paynow keys (`OPERATOR_PAYNOW_*`) to keep their shop live.
+- **Buyer → Seller:** the app shows the seller's own EcoCash number at checkout.
+  The buyer sends the money directly and confirms on WhatsApp. The order is
+  recorded as `pending` until the seller marks it paid.
+- **Seller → Platform (you):** sellers send $5/month to `OPERATOR_ECOCASH_NUMBER`
+  and send proof to `OPERATOR_WHATSAPP`. You then extend their plan from the
+  `/admin` console. New sellers get a 14-day free trial.
+
+## Moderation
+
+Listing text is checked by Claude before it goes live (`server/ai.js`), which is
+skipped when `ANTHROPIC_API_KEY` is unset. Buyers can report a shop from the
+store screen, and reports appear in the `/admin` console, where you can remove a
+single listing or suspend a whole seller.
 
 ## Security notes
 
 - `JWT_SECRET` is **required in production** — the server won't start without it.
-- Auth endpoints are **rate-limited** (20/IP/15min).
+- Auth endpoints are **rate-limited**, as are the admin, upload, AI and order
+  routes; there's a global ceiling on top.
 - Passwords are **bcrypt-hashed**; password reset uses single-use, 15-minute,
   hashed 6-digit codes.
+- The admin key is compared in constant time and every rejected attempt is logged.
 
-When volume grows, swap the lowdb JSON store in `server/db.js` for Postgres —
-the routes won't change.
+## Known limits
+
+The whole dataset is stored as one JSON document (one row in Postgres). That is
+fine for a campus-sized marketplace, but it rewrites everything on each save —
+move `sellers` / `products` / `orders` into real tables before order volume gets
+serious.
