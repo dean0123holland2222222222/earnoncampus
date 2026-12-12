@@ -1,30 +1,39 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, View, StyleSheet } from 'react-native'
+import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Location from 'expo-location'
 import { api } from '../api'
-import { CATEGORIES } from '../categories'
-import { distanceKm, formatDistance } from '../geo'
-import { Text, Divider } from '../ui'
-import { colors, space, radius } from '../theme'
+import { distanceKm } from '../geo'
+import { CategoryStrip, InfoStrip, ProductCard, StoreHeader, storeStyles } from '../store-ui'
+import { colors, radius, space } from '../theme'
 
-export default function MarketplaceScreen({ navigation }) {
-  const insets = useSafeAreaInsets()
-  const [sellers, setSellers] = useState([])
+// The buyer's home: every item from every open shop in a two-column grid,
+// with a search bar and category strip on top — store-style, product first.
+// (Search for "stew" and you see every seller's stew, not a list of shop names.)
+const PAD = 8
+const GAP = 8
+
+export default function MarketplaceScreen({ navigation, route }) {
+  const { width } = useWindowDimensions()
+  const [products, setProducts] = useState([])
+  const [shops, setShops] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(route.params?.q || '')
   const [cat, setCat] = useState(null)
   const [loc, setLoc] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [slowStart, setSlowStart] = useState(false)
 
+  // A search typed on another screen lands here as a param.
+  useEffect(() => { if (route.params?.q !== undefined) setQuery(route.params.q) }, [route.params?.q])
+
   const load = useCallback(async () => {
     try {
       setError(null)
-      const { sellers } = await api('/sellers')
-      setSellers(sellers)
+      const [{ products }, { sellers }] = await Promise.all([api('/products'), api('/sellers')])
+      setProducts(products)
+      setShops(sellers)
     } catch (e) {
       setError(e.message)
     } finally {
@@ -36,15 +45,14 @@ export default function MarketplaceScreen({ navigation }) {
   useFocusEffect(useCallback(() => { load() }, [load]))
 
   // The free backend naps, so a first load can genuinely take ~30-60s. A bare
-  // spinner for that long reads as a hang and gets the app uninstalled; after a
-  // few seconds, explain the wait.
+  // spinner for that long reads as a hang and gets the app uninstalled.
   useEffect(() => {
     if (!loading) return
     const t = setTimeout(() => setSlowStart(true), 4000)
     return () => clearTimeout(t)
   }, [loading])
 
-  // Ask for location once so we can sort shops by nearest.
+  // Ask for location once so nearby sellers' items come first.
   useEffect(() => {
     (async () => {
       try {
@@ -52,117 +60,121 @@ export default function MarketplaceScreen({ navigation }) {
         if (status !== 'granted') return
         const pos = await Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.Balanced })
         setLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude })
-      } catch { /* no location — A–Z fallback */ }
+      } catch { /* no location — newest first */ }
     })()
   }, [])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    let list = sellers.filter((s) => {
-      if (cat && (s.category || 'Other') !== cat) return false
+    let list = products.filter((p) => {
+      if (cat && p.category !== cat && p.shop.category !== cat) return false
       if (!q) return true
-      return (s.businessName || '').toLowerCase().includes(q) || (s.tagline || '').toLowerCase().includes(q)
+      return [p.name, p.description, p.category, p.shop.name].some((t) => String(t || '').toLowerCase().includes(q))
     })
-    list = list.map((s) => ({ ...s, _dist: loc ? distanceKm(loc, { lat: s.lat, lng: s.lng }) : null }))
-    if (loc) list = list.sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity))
+    if (loc) {
+      list = list
+        .map((p) => ({ ...p, _dist: distanceKm(loc, { lat: p.shop.lat, lng: p.shop.lng }) }))
+        .sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity))
+    }
     return list
-  }, [sellers, query, cat, loc])
+  }, [products, query, cat, loc])
 
-  const openStore = useCallback((slug, name) => navigation.navigate('Store', { slug, name }), [navigation])
+  const cardWidth = Math.floor((width - PAD * 2 - GAP) / 2)
+  const searching = Boolean(query.trim() || cat)
+  const title = query.trim() ? `Results for “${query.trim()}”` : cat || (loc ? 'Near you on campus' : 'Everything on campus')
 
-  if (loading) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator color={colors.ink} />
-        {slowStart ? (
-          <Text variant="caption" center style={{ marginTop: space.md, paddingHorizontal: space.xl }}>
-            Waking up the server — the first open of the day can take up to a minute.
-          </Text>
-        ) : null}
-      </View>
-    )
-  }
+  const openProduct = useCallback((p) => navigation.navigate('Product', { id: p.id }), [navigation])
+  const openShop = useCallback((slug) => navigation.navigate('Store', { slug }), [navigation])
 
   return (
-    <FlatList
-      style={{ backgroundColor: colors.bg }}
-      contentContainerStyle={{ paddingBottom: space.xxxl }}
-      data={filtered}
-      keyExtractor={(s) => s.slug}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load() }} tintColor={colors.muted} />}
-      keyboardShouldPersistTaps="handled"
-      ItemSeparatorComponent={Divider}
-      ListHeaderComponent={
-        <View style={[styles.header, { paddingTop: insets.top + space.md }]}>
-          <Text variant="title">EarnOnCampus</Text>
-          <Text variant="body" style={{ marginTop: space.xs }}>
-            {loc ? 'Sellers nearest you.' : 'Buy & sell on campus — pay with EcoCash.'}
-          </Text>
-
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search shops"
-            placeholderTextColor={colors.muted}
-            selectionColor={colors.accent}
-            returnKeyType="search"
-            style={styles.search}
-          />
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cats} keyboardShouldPersistTaps="handled">
-            <CatItem label="All" active={!cat} onPress={() => setCat(null)} />
-            {CATEGORIES.map((c) => (
-              <CatItem key={c.key} label={c.key} active={cat === c.key} onPress={() => setCat(cat === c.key ? null : c.key)} />
-            ))}
-          </ScrollView>
+    <View style={storeStyles.page}>
+      <StoreHeader query={query} onChangeQuery={setQuery} />
+      {loading ? (
+        <View style={[storeStyles.center, { flex: 1 }]}>
+          <ActivityIndicator color={colors.ink} />
+          {slowStart ? (
+            <Text style={[storeStyles.muted, { marginTop: space.md }]}>Waking up the server — the first open of the day can take up to a minute.</Text>
+          ) : null}
         </View>
-      }
-      ListEmptyComponent={
-        <View style={styles.center}>
-          <Text variant="serifSm" center color={colors.muted}>
-            {error || (sellers.length === 0 ? 'No shops yet.\nBe the first to sell.' : 'Nothing matches your search.')}
-          </Text>
-        </View>
-      }
-      renderItem={({ item }) => <ShopRow shop={item} onPress={() => openStore(item.slug, item.businessName)} />}
-    />
+      ) : (
+        <FlatList
+          data={filtered}
+          numColumns={2}
+          keyExtractor={(p) => p.id}
+          columnWrapperStyle={{ gap: GAP, paddingHorizontal: PAD }}
+          ItemSeparatorComponent={RowGap}
+          contentContainerStyle={{ paddingBottom: space.xxxl }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load() }} tintColor={colors.muted} />}
+          ListHeaderComponent={
+            <>
+              <CategoryStrip active={cat} onPick={setCat} />
+              <InfoStrip>Buy from students on campus · Pay the seller by EcoCash · Your order goes to them on WhatsApp</InfoStrip>
+              {!searching && shops.length ? <ShopsRow shops={shops} onOpen={openShop} /> : null}
+              <Text style={storeStyles.secTitle}>
+                {title}  <Text style={storeStyles.secCount}>{filtered.length} item{filtered.length === 1 ? '' : 's'}</Text>
+              </Text>
+            </>
+          }
+          ListEmptyComponent={
+            <View style={storeStyles.center}>
+              <Text style={styles.emptyTitle}>{error ? 'Couldn’t load the shops' : products.length ? 'No matching items' : 'Nothing on sale yet'}</Text>
+              <Text style={storeStyles.muted}>
+                {error || (products.length ? 'Try another word, or pick “All”.' : 'Shops are opening soon. Selling something? Open the Sell tab.')}
+              </Text>
+              {error ? <Text style={[storeStyles.link, { marginTop: space.md }]} onPress={() => { setLoading(true); load() }}>Try again</Text> : null}
+            </View>
+          }
+          renderItem={({ item }) => (
+            <ProductCard
+              item={item}
+              shop={item.shop}
+              width={cardWidth}
+              distance={item._dist}
+              onOpen={() => openProduct(item)}
+              onOpenShop={() => openShop(item.shop.slug)}
+            />
+          )}
+        />
+      )}
+    </View>
   )
 }
 
-const CatItem = memo(function CatItem({ label, active, onPress }) {
-  return (
-    <Pressable onPress={onPress} style={styles.catItem} hitSlop={8}>
-      <Text variant="label" style={{ color: active ? colors.ink : colors.muted }}>{label}</Text>
-      <View style={[styles.catRule, { backgroundColor: active ? colors.accent : 'transparent' }]} />
-    </Pressable>
-  )
-})
+function RowGap() { return <View style={{ height: GAP }} /> }
 
-const ShopRow = memo(function ShopRow({ shop, onPress }) {
-  const meta = []
-  if (shop._dist != null) meta.push(formatDistance(shop._dist))
-  else if (shop.location) meta.push(shop.location)
-  meta.push(`${shop.productCount} item${shop.productCount === 1 ? '' : 's'}`)
+// "Shops on campus": one row of shop tiles above the grid.
+const ShopsRow = memo(function ShopsRow({ shops, onOpen }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && { opacity: 0.5 }]}>
-      <View style={{ flex: 1, paddingRight: shop.cover ? space.lg : 0 }}>
-        <Text variant="label" style={{ color: colors.muted }}>{shop.category || 'Shop'}</Text>
-        <Text variant="heading" style={{ marginTop: 3 }}>{shop.businessName}</Text>
-        {shop.tagline ? <Text variant="body" numberOfLines={1} style={{ marginTop: 3 }}>{shop.tagline}</Text> : null}
-        <Text variant="caption" style={{ marginTop: space.sm }}>{meta.join('  ·  ')}</Text>
-      </View>
-      {shop.cover ? <Image source={{ uri: shop.cover }} style={styles.thumb} /> : null}
-    </Pressable>
+    <View style={styles.band}>
+      <Text style={styles.bandTitle}>Shops on campus</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+        {shops.map((s) => (
+          <Pressable key={s.slug} onPress={() => onOpen(s.slug)} style={({ pressed }) => [{ width: 112 }, pressed && { opacity: 0.6 }]}>
+            <View style={styles.cover}>
+              {s.cover
+                ? <Image source={{ uri: s.cover }} style={styles.fill} />
+                : <Text style={styles.initial}>{(s.businessName || '?').trim().charAt(0).toUpperCase()}</Text>}
+            </View>
+            <Text numberOfLines={2} style={styles.shopName}>
+              {s.businessName}{s.verified ? <Text style={{ color: colors.success }}> ✓</Text> : null}
+            </Text>
+            <Text style={styles.shopSub}>{s.category || 'Shop'}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
   )
 })
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxxl, backgroundColor: colors.bg, minHeight: 240 },
-  header: { paddingHorizontal: space.xl, paddingTop: space.xl, paddingBottom: space.lg },
-  search: { fontFamily: 'Inter_400Regular', fontSize: 16, color: colors.ink, paddingVertical: space.sm, borderBottomWidth: 1, borderBottomColor: colors.hairline, marginTop: space.xl },
-  cats: { paddingTop: space.lg, paddingRight: space.xl },
-  catItem: { marginRight: space.lg, alignItems: 'center' },
-  catRule: { height: 2, alignSelf: 'stretch', marginTop: 5 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: space.lg, paddingHorizontal: space.xl },
-  thumb: { width: 60, height: 60, borderRadius: radius.sm, backgroundColor: colors.accentWash },
+  band: { backgroundColor: colors.surface, paddingVertical: space.md, paddingLeft: space.md, marginTop: space.sm },
+  bandTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 18, color: colors.ink, marginBottom: space.sm },
+  cover: { width: 112, height: 112, borderRadius: radius.sm, backgroundColor: colors.wash, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  fill: { width: '100%', height: '100%' },
+  initial: { fontFamily: 'Fraunces_600SemiBold', fontSize: 40, color: colors.accent },
+  shopName: { fontFamily: 'Inter_600SemiBold', fontSize: 13, lineHeight: 17, color: colors.ink, marginTop: 5 },
+  shopSub: { fontFamily: 'Inter_400Regular', fontSize: 12, color: colors.muted },
+  emptyTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 17, color: colors.ink, marginBottom: space.sm, textAlign: 'center' },
 })

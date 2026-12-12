@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View, StyleSheet } from 'react-native'
+import { useEffect, useState } from 'react'
+import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, View, StyleSheet } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { api } from '../api'
 import { useAuth } from '../auth'
 import { Button, Field, Text } from '../ui'
 import { colors, space } from '../theme'
@@ -15,8 +16,25 @@ export default function AuthScreen() {
   const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
 
+  const [operatorWhatsapp, setOperatorWhatsapp] = useState('')
+
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }))
   const go = (m) => { setMode(m); setError(null); setNotice(null) }
+
+  // Reset emails don't always arrive (spam folders, or a sender not yet set up),
+  // so the reset screens also offer a human route: EarnOnCampus can send a code
+  // on WhatsApp after checking it's really you.
+  const needsHelp = mode === 'forgot' || mode === 'reset'
+  useEffect(() => {
+    if (!needsHelp || operatorWhatsapp) return
+    api('/info').then((i) => setOperatorWhatsapp(i.operatorWhatsapp || '')).catch(() => {})
+  }, [needsHelp, operatorWhatsapp])
+
+  const askForCode = () => {
+    const msg = `Hi, I can't get the password reset email for my EarnOnCampus shop.${form.email.trim() ? `\nMy account email: ${form.email.trim()}` : ''}`
+    Linking.openURL(`https://wa.me/${operatorWhatsapp}?text=${encodeURIComponent(msg)}`)
+      .catch(() => Alert.alert('WhatsApp not available', `Message +${operatorWhatsapp} on WhatsApp for a reset code.`))
+  }
 
   const submit = async () => {
     setError(null); setNotice(null); setLoading(true)
@@ -70,6 +88,7 @@ export default function AuthScreen() {
         )}
         {mode === 'reset' && (
           <>
+            <Field label="Email" value={form.email} onChangeText={set('email')} placeholder="you@email.com" autoCapitalize="none" keyboardType="email-address" />
             <Field label="6-digit code" value={form.code} onChangeText={set('code')} placeholder="123456" keyboardType="number-pad" maxLength={6} />
             <Field label="New password" value={form.newPassword} onChangeText={set('newPassword')} placeholder="At least 6 characters" secureTextEntry />
           </>
@@ -81,7 +100,11 @@ export default function AuthScreen() {
         <Button title={cta[mode]} loading={loading} onPress={submit} style={{ marginTop: space.sm }} />
 
         {mode === 'login' && <Link onPress={() => go('forgot')}>Forgot password?</Link>}
+        {mode === 'forgot' && <Link onPress={() => go('reset')}>I already have a code</Link>}
         {mode === 'reset' && <Link onPress={() => go('forgot')}>Didn’t get a code? Send again</Link>}
+        {needsHelp && operatorWhatsapp ? (
+          <Link onPress={askForCode}>No email? Ask us on WhatsApp</Link>
+        ) : null}
         {(mode === 'forgot' || mode === 'reset') && <Link onPress={() => go('login')}>← Back to log in</Link>}
         {(mode === 'register' || mode === 'login') && (
           <Link onPress={() => go(mode === 'register' ? 'login' : 'register')}>

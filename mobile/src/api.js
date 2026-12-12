@@ -80,3 +80,29 @@ export async function uploadPhoto(uri) {
   if (!res.ok) throw new Error(data.error || 'Photo upload failed.')
   return data.url
 }
+
+// Send an ID card for verification. Unlike a product photo this returns no URL:
+// the document is stored privately and only the operator can ever view it.
+export async function uploadIdDocument(uri, idType) {
+  const name = (uri.split('/').pop() || `id-${Date.now()}.jpg`).split('?')[0]
+  const ext = (/\.(\w+)$/.exec(name)?.[1] || 'jpg').toLowerCase()
+  const type = `image/${ext === 'jpg' ? 'jpeg' : ext}`
+
+  const form = new FormData()
+  form.append('idType', idType)
+  form.append('document', { uri, name, type })
+
+  const headers = {}
+  if (authToken) headers.Authorization = `Bearer ${authToken}`
+
+  let res
+  try {
+    res = await resilientFetch(`${API_BASE_URL}/me/verification`, { method: 'POST', headers, body: form },
+      { firstMs: 60000, retryMs: 120000 })
+  } catch {
+    throw new Error('Upload timed out. Check your connection and try again.')
+  }
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Could not upload your ID.')
+  return data.status
+}

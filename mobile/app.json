@@ -36,7 +36,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "EarnOnCampus lets sellers add photos of their products from your gallery."
+          "photosPermission": "EarnOnCampus lets sellers add product photos, and a photo of their ID for verification, from your gallery."
         }
       ],
       "expo-font",

@@ -5,12 +5,12 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as Location from 'expo-location'
 import PagerView from 'react-native-pager-view'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { api, uploadPhoto } from '../api'
+import { api, uploadPhoto, uploadIdDocument } from '../api'
 import { useAuth } from '../auth'
 import { Button, Field, Card } from '../ui'
 import { colors, radius, space } from '../theme'
 import { CATEGORIES, CATEGORY_KEYS } from '../categories'
-import { APP_LINK, PRIVACY_URL } from '../config'
+import { PRIVACY_URL, shopLink } from '../config'
 
 const money = (n) => `$${Number(n).toFixed(2)}`
 const TABS = ['Products', 'Orders', 'Settings', 'Plan']
@@ -58,13 +58,15 @@ export default function Dashboard() {
   const goTab = (i) => { pagerRef.current?.setPage(i); setIndex(i); if (TABS[i] === 'Orders') setOrderBadge(0) }
   const onPage = (e) => { const i = e.nativeEvent.position; setIndex(i); if (TABS[i] === 'Orders') setOrderBadge(0) }
 
+  // The link opens the shop in any phone browser — buyers don't need the app.
+  const link = shopLink(seller.slug)
   const shareShop = async () => {
     try {
       await Share.share({
         message:
           `🛒 Order from *${seller.businessName}* on EarnOnCampus!\n` +
-          `Browse what I'm selling and pay easily with EcoCash — your order comes straight to me.\n\n` +
-          `Get the app 👇\n${APP_LINK}`,
+          `See what I'm selling, order in a few taps and pay with EcoCash — your order comes straight to me on WhatsApp.\n\n` +
+          `👉 ${link}`,
       })
     } catch { /* user dismissed */ }
   }
@@ -74,7 +76,7 @@ export default function Dashboard() {
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.shopName}>{seller.businessName}</Text>
-          <Text style={styles.shopLink}>earnoncampus · /{seller.slug}</Text>
+          <Text style={styles.shopLink} onPress={shareShop}>{link.replace(/^https?:\/\//, '')}</Text>
         </View>
         <Pressable onPress={logout}><Text style={styles.logout}>Log out</Text></Pressable>
       </View>
@@ -97,7 +99,7 @@ export default function Dashboard() {
       </View>
 
       <PagerView ref={pagerRef} style={{ flex: 1 }} initialPage={0} onPageSelected={onPage}>
-        <View key="0" style={{ flex: 1 }}><ProductsPanel /></View>
+        <View key="0" style={{ flex: 1 }}><ProductsPanel onGoSettings={() => goTab(2)} /></View>
         <View key="1" style={{ flex: 1 }}><OrdersPanel /></View>
         <View key="2" style={{ flex: 1 }}><SettingsPanel /></View>
         <View key="3" style={{ flex: 1 }}><PlanPanel /></View>
@@ -106,8 +108,45 @@ export default function Dashboard() {
   )
 }
 
+// ── Setup checklist ─────────────────────────────────────────────────────────
+// A new shop can look "done" with one product and still fail every buyer: no
+// WhatsApp means orders go nowhere, no EcoCash means nobody knows where to pay,
+// and no ID means the shop vanishes when the trial ends. Say so up front, and
+// disappear once everything is in place.
+function SetupChecklist({ productCount, onAddProduct, onGoSettings }) {
+  const { seller } = useAuth()
+  const idStatus = seller.verification?.status || 'none'
+  const steps = [
+    { done: productCount > 0, label: 'Add your first product', go: onAddProduct },
+    { done: Boolean(seller.whatsapp), label: 'Add your WhatsApp number — orders arrive there', go: onGoSettings },
+    { done: Boolean(seller.ecocashNumber), label: 'Add your EcoCash number — buyers pay you directly', go: onGoSettings },
+    {
+      done: idStatus === 'verified' || idStatus === 'pending',
+      label: idStatus === 'pending' ? 'ID sent — under review'
+        : idStatus === 'rejected' ? 'Your ID wasn’t accepted — upload a new photo'
+          : 'Verify your ID (student or national ID)',
+      go: onGoSettings,
+    },
+  ]
+  const doneCount = steps.filter((s) => s.done).length
+  if (doneCount === steps.length) return null
+
+  return (
+    <Card style={{ marginBottom: 14 }}>
+      <Text style={styles.itemName}>Get your shop ready · {doneCount} of {steps.length}</Text>
+      {steps.map((s) => (
+        <Pressable key={s.label} onPress={s.done ? undefined : s.go} disabled={s.done} style={styles.stepRow}>
+          <Text style={[styles.stepMark, s.done && { color: colors.success }]}>{s.done ? '✓' : '○'}</Text>
+          <Text style={[styles.stepTxt, s.done && styles.stepTxtDone]}>{s.label}</Text>
+          {!s.done ? <Text style={styles.link}>→</Text> : null}
+        </Pressable>
+      ))}
+    </Card>
+  )
+}
+
 // ── Products ────────────────────────────────────────────────────────────────
-function ProductsPanel() {
+function ProductsPanel({ onGoSettings }) {
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -141,6 +180,9 @@ function ProductsPanel() {
         contentContainerStyle={{ padding: 16, paddingBottom: 90 }}
         data={products}
         keyExtractor={(p) => p.id}
+        ListHeaderComponent={error ? null : (
+          <SetupChecklist productCount={products.length} onAddProduct={() => setEditing({})} onGoSettings={onGoSettings} />
+        )}
         ListEmptyComponent={error
           ? (
             <View>
@@ -212,10 +254,13 @@ function ProductModal({ product, onClose, onSaved }) {
     try {
       const asset = result.assets[0]
       let uri = asset.uri
-      if (asset.width > 1280) {
-        // Downscale before upload: much faster on slow campus links, saves data.
+      // Downscale before upload: much faster on slow campus links, saves data.
+      // Measure the longer edge — a portrait phone photo is ~1080x2400, so
+      // testing width alone skipped the resize on most photos people take.
+      if (Math.max(asset.width || 0, asset.height || 0) > 1280) {
+        const portrait = (asset.height || 0) > (asset.width || 0)
         const ctx = ImageManipulator.manipulate(asset.uri)
-        ctx.resize({ width: 1280 })
+        ctx.resize(portrait ? { height: 1280 } : { width: 1280 })
         const img = await ctx.renderAsync()
         const saved = await img.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 })
         uri = saved.uri
@@ -439,6 +484,8 @@ function SettingsPanel() {
       {msg ? <Text style={[styles.muted, { color: msg === 'Saved ✓' ? colors.success : colors.danger }]}>{msg}</Text> : null}
       <Button title="Save" loading={saving} onPress={save} style={{ marginTop: 8 }} />
 
+      <VerificationCard />
+
       <Text style={[styles.section, { marginTop: 28 }]}>Privacy</Text>
       <Pressable onPress={() => Linking.openURL(PRIVACY_URL).catch(() => Alert.alert('Could not open', PRIVACY_URL))} style={{ paddingVertical: 14 }}>
         <Text style={styles.link}>Privacy policy</Text>
@@ -452,6 +499,112 @@ function SettingsPanel() {
 
       <DeleteAccountModal visible={confirmingDelete} onClose={() => setConfirmingDelete(false)} />
     </ScrollView>
+  )
+}
+
+// ── Identity verification ───────────────────────────────────────────────────
+// Students upload their student ID; everyone else a national ID. Sellers can
+// trade through the free trial unverified, but the shop hides afterwards, so
+// the card states the deadline plainly rather than nagging.
+const ID_CHOICES = [
+  { key: 'student', label: '🎓 Student ID card' },
+  { key: 'national', label: '🪪 National ID card' },
+]
+
+function VerificationCard() {
+  const { refresh } = useAuth()
+  const [info, setInfo] = useState(null)
+  const [idType, setIdType] = useState('student')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)
+
+  const load = useCallback(async () => {
+    try { setInfo(await api('/me/verification', { auth: true })) } catch (e) { setMsg(e.message) }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  const submit = async () => {
+    setMsg(null)
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync()
+    if (!perm.granted) { setMsg('Photo access was denied. Enable it in settings to upload your ID.'); return }
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7 })
+    if (picked.canceled || !picked.assets?.length) return
+    setBusy(true)
+    try {
+      const asset = picked.assets[0]
+      let uri = asset.uri
+      // Keep ID text readable — downscale less aggressively than product photos.
+      if (Math.max(asset.width || 0, asset.height || 0) > 1600) {
+        const portrait = (asset.height || 0) > (asset.width || 0)
+        const ctx = ImageManipulator.manipulate(asset.uri)
+        ctx.resize(portrait ? { height: 1600 } : { width: 1600 })
+        const img = await ctx.renderAsync()
+        const saved = await img.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 })
+        uri = saved.uri
+      }
+      await uploadIdDocument(uri, idType)
+      setMsg('Sent ✓ We’ll review it shortly.')
+      await load()
+      await refresh()
+    } catch (e) { setMsg(e.message) } finally { setBusy(false) }
+  }
+
+  if (!info) return null
+
+  const status = info.status
+  const daysLeft = info.trialEndsAt ? Math.ceil((info.trialEndsAt - Date.now()) / 86400000) : null
+
+  if (status === 'verified') {
+    return (
+      <>
+        <Text style={[styles.section, { marginTop: 28 }]}>Verification</Text>
+        <Card><Text style={[styles.itemName, { color: colors.success }]}>✓ Verified</Text>
+          <Text style={styles.muted}>Your {info.idType === 'student' ? 'student' : 'national'} ID has been approved. Nothing more to do.</Text>
+        </Card>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <Text style={[styles.section, { marginTop: 28 }]}>Verification</Text>
+      {status === 'pending' ? (
+        <Card>
+          <Text style={styles.itemName}>⏳ Under review</Text>
+          <Text style={styles.muted}>We’ve got your ID and will check it shortly. You can keep selling in the meantime.</Text>
+        </Card>
+      ) : (
+        <>
+          {status === 'rejected' ? (
+            <Card style={{ marginBottom: 12 }}>
+              <Text style={[styles.itemName, { color: colors.danger }]}>ID not accepted</Text>
+              <Text style={styles.muted}>{info.reason || 'Please upload a clearer photo.'}</Text>
+            </Card>
+          ) : null}
+          <Text style={styles.help}>
+            Verify who you are so buyers know this shop is real.
+            {daysLeft > 0
+              ? ` You can sell without it for ${daysLeft} more day${daysLeft === 1 ? '' : 's'}, then your shop hides until you’re verified.`
+              : ' Your shop stays hidden until you’re verified.'}
+          </Text>
+          <View style={styles.catWrap}>
+            {ID_CHOICES.map((c) => {
+              const active = idType === c.key
+              return (
+                <Pressable key={c.key} onPress={() => setIdType(c.key)} style={[styles.catChip, active && styles.catChipActive]}>
+                  <Text style={[styles.catChipTxt, active && styles.catChipTxtActive]}>{c.label}</Text>
+                </Pressable>
+              )
+            })}
+          </View>
+          <Text style={styles.help}>
+            Students: your student ID card. Everyone else: your national ID. Only EarnOnCampus staff can see it — it is never shown on your shop or to buyers.
+          </Text>
+          <Button title={status === 'rejected' ? 'Upload a new photo' : 'Upload my ID'} loading={busy} onPress={submit} />
+        </>
+      )}
+      {msg ? <Text style={[styles.muted, { color: msg.endsWith('✓ We’ll review it shortly.') ? colors.success : colors.danger }]}>{msg}</Text> : null}
+    </>
   )
 }
 
@@ -515,23 +668,56 @@ function PlanPanel() {
     if (!opWhatsapp) return
     const msg = `Hi, I've paid ${price} for my EarnOnCampus seller subscription.\nShop: ${seller.businessName}\nMy email: ${seller.email}\n(Proof of payment attached.)`
     Linking.openURL(`https://wa.me/${opWhatsapp}?text=${encodeURIComponent(msg)}`)
+      .catch(() => Alert.alert('WhatsApp not available', `Send your proof of payment to +${opWhatsapp} on WhatsApp.`))
   }
 
   const expires = info?.planExpiresAt || seller.planExpiresAt
-  const live = expires && expires > Date.now()
+  const paid = expires && expires > Date.now()
+  // Trust the server's answer when we have it: a paid plan is not enough on its
+  // own once the trial is over — the seller's ID must be approved too.
+  const live = info ? Boolean(info.live) : paid
+  const suspended = Boolean(info?.suspended)
+  const blockedOnId = paid && !live && !suspended && Boolean(info?.needsVerification)
   const daysLeft = expires ? Math.max(0, Math.ceil((expires - Date.now()) / (24 * 60 * 60 * 1000))) : 0
+
+  const contactUs = () => {
+    if (!opWhatsapp) return
+    const msg = `Hi, my EarnOnCampus shop "${seller.businessName}" (${seller.email}) has been suspended. Can you tell me why?`
+    Linking.openURL(`https://wa.me/${opWhatsapp}?text=${encodeURIComponent(msg)}`).catch(() => {})
+  }
+
+  // Suspension is a moderation decision, so it must not show the pay box:
+  // paying would not bring the shop back.
+  if (suspended) {
+    return (
+      <ScrollView contentContainerStyle={{ padding: 16 }}>
+        <Card>
+          <Text style={styles.section}>Your plan</Text>
+          <Text style={[styles.bigStatus, { color: colors.danger }]}>Suspended</Text>
+          <Text style={styles.muted}>
+            EarnOnCampus has hidden your shop, usually after a buyer reported a problem. Message us to sort it out.
+          </Text>
+          {opWhatsapp ? <Button title="Message EarnOnCampus" variant="quiet" onPress={contactUs} style={{ marginTop: space.md }} /> : null}
+        </Card>
+      </ScrollView>
+    )
+  }
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16 }}>
       <Card>
         <Text style={styles.section}>Your plan</Text>
         <Text style={[styles.bigStatus, { color: live ? colors.success : colors.danger }]}>
-          {live ? `Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : 'Inactive'}
+          {live
+            ? `Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left`
+            : blockedOnId ? 'Paid · shop hidden' : 'Inactive'}
         </Text>
         <Text style={styles.muted}>
           {live
             ? 'Your shop is visible in the marketplace and can take orders.'
-            : 'Your shop is hidden until your subscription is active.'}
+            : blockedOnId
+              ? 'Your plan is paid, but buyers can’t see your shop until your ID is verified. Upload it in Settings → Verification.'
+              : 'Your shop is hidden until your subscription is active.'}
         </Text>
       </Card>
 
@@ -617,6 +803,10 @@ const styles = StyleSheet.create({
   badge: { ...LABEL, fontSize: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
   badgePaid: { backgroundColor: '#DCFCE7', color: colors.success },
   badgePending: { backgroundColor: '#FEF3C7', color: '#B45309' },
+  stepRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 9 },
+  stepMark: { fontFamily: SANS_SEMI, color: colors.muted, fontSize: 15, width: 24 },
+  stepTxt: { fontFamily: SANS, color: colors.ink, fontSize: 14, flex: 1, lineHeight: 20 },
+  stepTxtDone: { color: colors.muted, textDecorationLine: 'line-through' },
   bigStatus: { fontFamily: SERIF, fontSize: 22, letterSpacing: -0.3, color: colors.ink, marginBottom: space.xs },
   payBox: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline, paddingVertical: space.lg, alignItems: 'center', marginVertical: space.md },
   payNum: { fontFamily: SERIF, fontSize: 30, color: colors.ink, letterSpacing: 0.5 },

@@ -16,6 +16,9 @@ export function Text({ variant = 'body', color, center, style, children, ...prop
 // ── Button ───────────────────────────────────────────────────────────────────
 const VARIANTS = {
   primary: { bg: colors.ink, fg: colors.onInk, border: 'transparent' },
+  amber:   { bg: colors.amber, fg: colors.ink, border: 'transparent' },  // Add to cart
+  buy:     { bg: colors.buy, fg: colors.ink, border: 'transparent' },    // Buy now / Place order
+  plain:   { bg: '#FFFFFF', fg: colors.ink, border: colors.rule },
   accent:  { bg: colors.accent, fg: colors.onInk, border: 'transparent' },
   success: { bg: colors.success, fg: colors.onInk, border: 'transparent' },
   quiet:   { bg: 'transparent', fg: colors.ink, border: colors.ink },   // hairline outline
@@ -57,6 +60,21 @@ export function Field({ label, style, onFocus, onBlur, ...props }) {
         style={[styles.input, { borderBottomColor: focused ? colors.ink : colors.hairline }, style]}
         {...props}
       />
+    </View>
+  )
+}
+
+// ── Price ── store-style: small "$" and cents, big whole dollars ─────────────
+export function Price({ value, from, size = 20, color = colors.ink }) {
+  const [whole, cents] = Number(value || 0).toFixed(2).split('.')
+  const small = Math.round(size * 0.52)
+  const sup = { fontFamily: 'Inter_500Medium', fontSize: small, lineHeight: small + 2, color, includeFontPadding: false, marginTop: Math.round(size * 0.06) }
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start' }} accessible accessibilityLabel={`${from ? 'from ' : ''}$${whole}.${cents}`}>
+      {from ? <RNText style={[sup, { fontFamily: 'Inter_400Regular', color: colors.muted, marginTop: Math.round(size * 0.4), marginRight: 3 }]}>from</RNText> : null}
+      <RNText style={sup}>$</RNText>
+      <RNText style={{ fontFamily: 'Inter_600SemiBold', fontSize: size, lineHeight: Math.round(size * 1.15), color, includeFontPadding: false }}>{whole}</RNText>
+      <RNText style={sup}>{cents}</RNText>
     </View>
   )
 }

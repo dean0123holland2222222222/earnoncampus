@@ -1,5 +1,5 @@
-import { ActivityIndicator, StyleSheet, View } from 'react-native'
-import { StatusBar } from 'expo-status-bar'
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
+import { StatusBar, setStatusBarStyle } from 'expo-status-bar'
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs'
@@ -7,9 +7,12 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { useFonts } from 'expo-font'
 
 import { AuthProvider, useAuth } from './src/auth'
+import { CartProvider, useCart } from './src/cart'
 import { colors, fontAssets } from './src/theme'
 import MarketplaceScreen from './src/screens/MarketplaceScreen'
 import StoreScreen from './src/screens/StoreScreen'
+import ProductScreen from './src/screens/ProductScreen'
+import CartScreen from './src/screens/CartScreen'
 import SellScreen from './src/screens/SellScreen'
 
 const Stack = createNativeStackNavigator()
@@ -17,30 +20,27 @@ const Tab = createMaterialTopTabNavigator()
 
 const navTheme = {
   ...DefaultTheme,
-  colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.accent, card: colors.bg, border: colors.hairline, text: colors.ink },
+  colors: { ...DefaultTheme.colors, background: colors.page, primary: colors.accent, card: colors.bg, border: colors.hairline, text: colors.ink },
 }
 
+// Buyer screens draw their own dark header (search + cart), so the native
+// header is off throughout.
 function MarketplaceStack() {
   return (
-    <Stack.Navigator
-      screenOptions={{
-        headerStyle: { backgroundColor: colors.bg },
-        headerShadowVisible: false,
-        headerTintColor: colors.ink,
-        headerTitleStyle: { fontFamily: 'Fraunces_600SemiBold', fontSize: 18, color: colors.ink },
-        headerBackTitleVisible: false,
-        contentStyle: { backgroundColor: colors.bg },
-      }}
-    >
-      <Stack.Screen name="Marketplace" component={MarketplaceScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="Store" component={StoreScreen} options={({ route }) => ({ title: route.params?.name || 'Shop' })} />
+    <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.page } }}>
+      <Stack.Screen name="Marketplace" component={MarketplaceScreen} />
+      <Stack.Screen name="Store" component={StoreScreen} />
+      <Stack.Screen name="Product" component={ProductScreen} />
     </Stack.Navigator>
   )
 }
 
+const LABEL = { fontFamily: 'Inter_600SemiBold', fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase' }
+
 // Minimal, typographic bottom tabs — no icons, tracked-out labels, hairline rule.
 function Tabs() {
   const insets = useSafeAreaInsets()
+  const { count } = useCart()
   return (
     <Tab.Navigator
       tabBarPosition="bottom"
@@ -49,7 +49,7 @@ function Tabs() {
         tabBarShowIcon: false,
         tabBarActiveTintColor: colors.ink,
         tabBarInactiveTintColor: colors.muted,
-        tabBarLabelStyle: { fontFamily: 'Inter_600SemiBold', fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase' },
+        tabBarLabelStyle: LABEL,
         tabBarStyle: {
           backgroundColor: colors.bg,
           paddingBottom: insets.bottom,
@@ -63,6 +63,17 @@ function Tabs() {
       }}
     >
       <Tab.Screen name="Shops" component={MarketplaceStack} options={{ tabBarLabel: 'Shop' }} />
+      <Tab.Screen
+        name="Cart"
+        component={CartScreen}
+        options={{
+          tabBarLabel: ({ color }) => (
+            <Text style={[LABEL, { color }]}>
+              Cart{count ? <Text style={{ color: colors.accent }}>{`  ${count}`}</Text> : null}
+            </Text>
+          ),
+        }}
+      />
       <Tab.Screen name="Sell" component={SellScreen} options={{ tabBarLabel: 'Sell' }} />
     </Tab.Navigator>
   )
@@ -76,11 +87,18 @@ function Loading() {
   )
 }
 
+// The buyer tabs have a dark header, the seller tab a light page: keep the
+// status-bar icons readable on each.
+function syncStatusBar(state) {
+  const tab = state?.routes?.[state.index ?? 0]?.name
+  setStatusBarStyle(tab === 'Sell' ? 'dark' : 'light')
+}
+
 function Root() {
   const { loading } = useAuth()
   if (loading) return <Loading />
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer theme={navTheme} onReady={() => setStatusBarStyle('light')} onStateChange={syncStatusBar}>
       <Tabs />
     </NavigationContainer>
   )
@@ -102,8 +120,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <StatusBar style="dark" />
-        <Root />
+        <CartProvider>
+          <Root />
+        </CartProvider>
       </AuthProvider>
     </SafeAreaProvider>
   )

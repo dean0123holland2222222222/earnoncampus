@@ -44,6 +44,20 @@ export const colors = {
   success: '#15803D',
   danger: '#B91C1C',
   onInk: '#FAFAF9',    // text/icon on an ink fill
+
+  // Buyer-side store look (marketplace, product, shop, cart): a dark header
+  // band with a big search bar, white product cards on a warm grey page, and
+  // amber/orange buy buttons. The seller dashboard keeps the paper look above.
+  page: '#EAE7E3',     // grey page behind white cards
+  head: '#1A1613',     // header band
+  head2: '#2D2622',    // category strip
+  strip: '#3A322D',    // info strip under the categories
+  onHead: '#FAFAF9',
+  amber: '#F5BD3A',    // "Add to cart"
+  buy: '#EE8A2B',      // "Buy now" / "Place order"
+  link: '#8A3A0E',     // in-card links ("Sold by …")
+  wash: '#F4EFEA',     // empty image tiles
+  rule: '#DDD8D2',
 }
 
 // 4-based spacing scale. Reach for these, never raw numbers.
