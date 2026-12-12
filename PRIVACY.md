@@ -14,11 +14,18 @@ how we use it. We keep this short and honest.
   and account name, location/area, hours, category, delivery fee.
 - Your shop's GPS coordinates **only if you tap "Pin my location"**, so buyers can find you nearby.
 - Product and service information, including any photos you upload.
+- **A photo of your ID card**, to verify that you are a real person. Students
+  upload a student ID card; everyone else uploads a national ID card. See
+  "Identity verification" below for exactly how this is handled.
 
 **Buyers (people who order):**
 - Your approximate location **only if you allow it**, used to sort shops by distance to you. We do not store your location on our servers.
 - At checkout: the name, phone number, **delivery address** and any note you enter.
   These are stored with your order and sent to the seller over WhatsApp so they can fulfil it.
+- If you order from a shop's **web page** (a link like `earnoncampus.onrender.com/s/...`),
+  your browser remembers your name, phone number and address **on your own phone** so you
+  don't retype them next time, plus your last order's reference and payment details for a
+  few hours. This stays in your browser; clear it with your browser's "clear site data".
 
 **Everyone:**
 - Your IP address and basic server request logs, used to operate the service and to
@@ -34,11 +41,36 @@ entirely between you and the seller through EcoCash. The app only records the
 order details (items, total, and the name, phone and address you provide) so the
 seller can confirm and fulfil it.
 
+## Identity verification (ID cards)
+
+Sellers verify their identity by uploading a photo of an ID card: a **student ID
+card** for students, or a **national ID card** for everyone else. This exists so
+that buyers on campus are dealing with real, identifiable people.
+
+How we handle that photo:
+
+- **It is never public.** Unlike product photos, your ID is stored privately. It
+  is not published on your shop, not shown to buyers, and has no public web
+  address. It can only be opened by EarnOnCampus staff reviewing it, through a
+  private link that expires within minutes.
+- **It is used only to confirm who you are** — never for advertising, never
+  shared with other sellers or buyers, and never sold.
+- **We keep it while your account exists**, so that we can re-check it if a
+  dispute or a report about your shop comes up. If you upload a new one, the
+  previous one is deleted.
+- **It is deleted when your account is deleted**, along with the rest of your data.
+- You can sell without verifying during your free trial. After the trial, your
+  shop is hidden until your ID has been approved.
+
+If you would rather not upload an ID, you can use the app as a **buyer** without
+one — verification is only required to run a shop.
+
 ## How we use information
 
 - To run the marketplace: show shops, take orders, deliver orders to sellers via WhatsApp.
 - To show buyers shops near them (when location is allowed).
 - To let sellers manage their shop and receive order notifications.
+- To verify that sellers are real, identifiable people.
 - To check listing text against our content rules before it is published.
 - To keep the service working and prevent abuse.
 
@@ -65,7 +97,7 @@ We **do not sell your personal data** to anyone.
 
 You can delete your account at any time from **Sell → Settings → Delete my account**
 inside the app. You can also request deletion at
-<https://dean0123holland2222222222.github.io/earnoncampus/delete-account.html>
+<https://earnoncampus.onrender.com/legal/delete-account.html>
 or by emailing **deanmahori@gmail.com**.
 
 Deletion permanently removes your account, your shop, your listings and your

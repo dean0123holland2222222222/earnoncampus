@@ -23,8 +23,11 @@ export async function verifyPassword(plain, hash) {
   return bcrypt.compare(plain, hash)
 }
 
+// `v` is the seller's token version. Bumping it (on a password reset) signs out
+// every phone still holding an older token — otherwise someone who got into an
+// account would keep their session for 30 days after the owner reset it.
 export function signToken(seller) {
-  return jwt.sign({ sub: seller.id, email: seller.email }, JWT_SECRET, { expiresIn: TOKEN_TTL })
+  return jwt.sign({ sub: seller.id, email: seller.email, v: seller.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_TTL })
 }
 
 // Express middleware: requires a valid Bearer token, attaches req.seller.
@@ -36,6 +39,9 @@ export function requireAuth(req, res, next) {
     const payload = jwt.verify(token, JWT_SECRET)
     const seller = findSellerById(payload.sub)
     if (!seller) return res.status(401).json({ error: 'Account not found.' })
+    if ((payload.v || 0) !== (seller.tokenVersion || 0)) {
+      return res.status(401).json({ error: 'Your password was changed. Please log in again.' })
+    }
     req.seller = seller
     next()
   } catch {
@@ -62,5 +68,13 @@ export function publicSeller(s) {
     ecocashNumber: s.ecocashNumber || '',
     ecocashName: s.ecocashName || '',
     planExpiresAt: s.planExpiresAt || null,
+    trialEndsAt: s.trialEndsAt || null,
+    // Status only — the stored ID document itself is never exposed to clients.
+    verification: {
+      status: s.verification?.status || 'none',
+      idType: s.verification?.idType || null,
+      reason: s.verification?.reason || null,
+      submittedAt: s.verification?.submittedAt || null,
+    },
   }
 }

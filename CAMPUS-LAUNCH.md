@@ -41,11 +41,14 @@ Goal by end of Day 3: **3–5 live shops** in the app. Now it looks like a real
 marketplace when anyone opens it.
 
 ## Day 4–5 — Get the first buyers
-Buyers come from where students already are:
-- Each seller posts **their shop link on their WhatsApp status** ("Order + pay
-  online 👇").
-- Drop the app/link in **class and res WhatsApp groups**: *"Made an app where you
-  can order snacks/food/airtime from people on campus and pay with EcoCash 👇"*
+Buyers come from where students already are, and **they don't need the app**:
+every shop has a web page that opens in any phone browser.
+- Each seller taps **Share my shop on WhatsApp** in the app (it sends
+  `earnoncampus.onrender.com/s/<their-shop>`) and posts it on their **WhatsApp
+  status** ("Order + pay online 👇").
+- Drop the all-shops link in **class and res WhatsApp groups**:
+  *"Order snacks/food/airtime from people on campus and pay with EcoCash, no app needed 👇
+  https://earnoncampus.onrender.com/shops"*
 - Tell people face to face. On a campus, word of mouth is everything.
 
 ## Day 6–7 — Get the first 5 real orders & fix friction

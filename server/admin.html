@@ -45,6 +45,7 @@ let key = localStorage.getItem(KEY) || '';
 let view = 'sellers';
 let sellersCache = [];
 let query = '';
+let price = 5; // replaced by the server's figure on load
 
 async function api(path, opts={}) {
   const res = await fetch(path, { ...opts, headers: { 'Content-Type':'application/json', 'x-admin-key': key, ...(opts.headers||{}) } });
@@ -72,7 +73,8 @@ function chrome(inner) {
   return '<header><h1>🛒 EarnOnCampus Admin</h1><button id="out">Log out</button></header>'
     + '<main><div class="nav"><button data-v="sellers" class="'+(view==='sellers'?'active':'')+'">Sellers</button>'
     + '<button data-v="orders" class="'+(view==='orders'?'active':'')+'">Orders</button>'
-    + '<button data-v="reports" class="'+(view==='reports'?'active':'')+'">Reports</button></div>' + inner + '</main>';
+    + '<button data-v="reports" class="'+(view==='reports'?'active':'')+'">Reports</button>'
+    + '<button data-v="verify" class="'+(view==='verify'?'active':'')+'">Verification</button></div>' + inner + '</main>';
 }
 function wire() {
   document.getElementById('out').onclick = () => { localStorage.removeItem(KEY); key=''; renderGate(); };
@@ -83,9 +85,62 @@ async function boot() {
   try {
     if (view==='orders') await renderOrders();
     else if (view==='reports') await renderReports();
+    else if (view==='verify') await renderVerifications();
     else await renderSellers();
   }
   catch (e) { renderGate(e.message); }
+}
+
+// ID cards awaiting review. The document is fetched on demand through an
+// admin-only endpoint and shown inline — it is never a public URL, and nothing
+// here is cached, so closing the view ends the access.
+async function renderVerifications() {
+  const { verifications, pendingCount } = await api('/api/admin/verifications');
+  const summary = '<div class="summary"><div class="tile"><div class="n">'+pendingCount+'</div><div class="l">Pending</div></div>'
+    + '<div class="tile"><div class="n">'+verifications.filter(v=>v.status==='verified').length+'</div><div class="l">Verified</div></div>'
+    + '<div class="tile"><div class="n">'+verifications.length+'</div><div class="l">Total</div></div></div>';
+  const list = verifications.length ? verifications.map(v => {
+    const badge = v.status==='verified' ? '<span class="badge on">VERIFIED</span>'
+      : v.status==='rejected' ? '<span class="badge off">REJECTED</span>'
+      : '<span class="badge pending">PENDING</span>';
+    const actions = v.status==='pending'
+      ? '<button class="btn ghost" data-doc="'+esc(v.id)+'">View ID</button>'
+        + '<button class="btn green" data-ok="'+esc(v.id)+'">Approve</button>'
+        + '<button class="btn red" data-no="'+esc(v.id)+'">Reject</button>'
+      : '<button class="btn ghost" data-doc="'+esc(v.id)+'">View ID</button>';
+    return '<div class="card"><div class="row"><div><div class="name">'+esc(v.businessName)+'</div>'
+      + '<div class="meta">'+esc(v.email)+'</div>'
+      + '<div class="meta">'+esc(v.idTypeLabel)+' · sent '+esc(when(v.submittedAt))+(v.reason?(' · '+esc(v.reason)):'')+'</div></div>'+badge+'</div>'
+      + '<div class="actions">'+actions+'</div>'
+      + '<div id="doc-'+esc(v.id)+'"></div></div>';
+  }).join('') : '<div class="empty">No ID submissions yet.</div>';
+  app().innerHTML = chrome(summary + list);
+  wire();
+
+  document.querySelectorAll('button[data-doc]').forEach(b => b.onclick = async () => {
+    const id = b.dataset.doc, slot = document.getElementById('doc-'+id);
+    if (slot.innerHTML) { slot.innerHTML = ''; return; }
+    slot.innerHTML = '<div class="meta">Loading…</div>';
+    try {
+      const res = await fetch('/api/admin/verifications/'+id+'/document', { headers: { 'x-admin-key': key } });
+      if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error || 'Could not load the document.');
+      const ct = res.headers.get('content-type') || '';
+      // Production returns a short-lived signed URL; local dev streams the file.
+      const src = ct.includes('application/json') ? (await res.json()).url : URL.createObjectURL(await res.blob());
+      slot.innerHTML = '<img src="'+src+'" style="max-width:100%;margin-top:12px;border-radius:8px;border:1px solid #e7e4e0" />';
+    } catch (e) { slot.innerHTML = '<div class="err">'+esc(e.message)+'</div>'; }
+  });
+
+  document.querySelectorAll('button[data-ok]').forEach(b => b.onclick = async () => {
+    try { await api('/api/admin/verifications/'+b.dataset.ok+'/decide', { method:'POST', body: JSON.stringify({ approve:true }) }); renderVerifications(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('button[data-no]').forEach(b => b.onclick = async () => {
+    const reason = prompt('Why is it rejected? The seller sees this message.');
+    if (!reason) return;
+    try { await api('/api/admin/verifications/'+b.dataset.no+'/decide', { method:'POST', body: JSON.stringify({ approve:false, reason }) }); renderVerifications(); }
+    catch (e) { alert(e.message); }
+  });
 }
 
 // What buyers have flagged. Each report links to the shop it's about so you can
@@ -116,13 +171,23 @@ async function renderReports() {
   });
 }
 
+// Why each shop is (or isn't) visible to buyers.
+const STATUS = {
+  paid:      { cls:'on',      label:(s)=>'PAID · '+daysLeft(s.planExpiresAt)+'d' },
+  trial:     { cls:'pending', label:(s)=>'TRIAL · '+daysLeft(s.planExpiresAt)+'d' },
+  'needs-id':{ cls:'off',     label:()=>'HIDDEN · NEEDS ID' },
+  expired:   { cls:'off',     label:()=>'EXPIRED' },
+  suspended: { cls:'off',     label:()=>'SUSPENDED' },
+};
+
 async function renderSellers() {
-  const { sellers } = await api('/api/admin/sellers');
+  const { sellers, collected30d, price: p } = await api('/api/admin/sellers');
+  if (p) price = p;
   sellersCache = sellers;
   const active = sellers.filter(s=>s.live).length;
   const summary = '<div class="summary"><div class="tile"><div class="n">'+sellers.length+'</div><div class="l">Sellers</div></div>'
-    + '<div class="tile"><div class="n">'+active+'</div><div class="l">Active now</div></div>'
-    + '<div class="tile"><div class="n">'+money(active*5)+'</div><div class="l">Subs / mo (est.)</div></div></div>';
+    + '<div class="tile"><div class="n">'+active+'</div><div class="l">Live now</div></div>'
+    + '<div class="tile"><div class="n">'+money(collected30d)+'</div><div class="l">Collected (30 days)</div></div></div>';
   app().innerHTML = chrome(summary + '<input id="q" placeholder="Search shops or email…" value="'+esc(query)+'" /><div style="height:12px"></div><div id="list"></div>');
   wire();
   const q = document.getElementById('q');
@@ -136,22 +201,42 @@ function drawSellers() {
   const list = document.getElementById('list');
   if (!rows.length) { list.innerHTML = '<div class="empty">No matching sellers.</div>'; return; }
   list.innerHTML = rows.map(s => {
-    const status = s.live ? '<span class="badge on">ACTIVE · '+daysLeft(s.planExpiresAt)+'d</span>' : '<span class="badge off">INACTIVE</span>';
-    const wa = s.whatsapp ? '<a class="btn ghost" href="https://wa.me/'+encodeURIComponent(s.whatsapp)+'" target="_blank">💬 Message</a>' : '';
+    const st = STATUS[s.status] || STATUS.expired;
+    const status = '<span class="badge '+st.cls+'">'+esc(st.label(s))+'</span>';
+    const wa = s.whatsapp ? '<a class="btn ghost" href="https://wa.me/'+encodeURIComponent(s.whatsapp)+'" target="_blank" rel="noopener">💬 Message</a>' : '';
+    const shop = s.live ? '<a class="btn ghost" href="/s/'+encodeURIComponent(s.slug)+'" target="_blank" rel="noopener">View shop</a>' : '';
+    const e = esc(s.email);
     return '<div class="card"><div class="row"><div><div class="name">'+esc(s.businessName)+'</div>'
-      + '<div class="meta">'+esc(s.email)+'</div>'
-      + '<div class="meta">'+esc(s.category)+' · '+s.productCount+' item(s)'+(s.ecocashNumber?(' · EcoCash '+esc(s.ecocashNumber)):'')+'</div></div>'+status+'</div>'
+      + '<div class="meta">'+e+'</div>'
+      + '<div class="meta">'+esc(s.category)+' · '+s.productCount+' item(s)'+(s.ecocashNumber?(' · EcoCash '+esc(s.ecocashNumber)):'')+'</div>'
+      + '<div class="meta">ID: '+esc(s.verification)+' · paid so far '+money(s.paidTotal)+'</div></div>'+status+'</div>'
       + '<div class="actions">'
-      + '<button class="btn green" data-a="extend" data-m="1" data-e="'+esc(s.email)+'">Activate +1 month</button>'
-      + '<button class="btn ghost" data-a="extend" data-m="3" data-e="'+esc(s.email)+'">+3 months</button>'
-      + '<button class="btn red" data-a="suspend" data-e="'+esc(s.email)+'">Suspend</button>'
-      + wa + '</div></div>';
+      + '<button class="btn green" data-a="paid" data-m="1" data-e="'+e+'">Paid +1 month</button>'
+      + '<button class="btn ghost" data-a="paid" data-m="3" data-e="'+e+'">Paid +3 months</button>'
+      + '<button class="btn ghost" data-a="free" data-m="1" data-e="'+e+'">Free +1 month</button>'
+      + (s.suspended
+        ? '<button class="btn ghost" data-a="unsuspend" data-e="'+e+'">Unsuspend</button>'
+        : '<button class="btn red" data-a="suspend" data-e="'+e+'">Suspend</button>')
+      + '<button class="btn ghost" data-a="reset" data-e="'+e+'">Reset code</button>'
+      + shop + wa + '</div></div>';
   }).join('');
   list.querySelectorAll('button[data-a]').forEach(b => b.onclick = () => {
-    const email = b.dataset.e;
-    if (b.dataset.a === 'suspend') { if(!confirm('Suspend '+email+'? Their shop hides immediately.')) return; act('/api/admin/suspend',{email}); }
-    else act('/api/admin/extend',{email, months:Number(b.dataset.m)});
+    const email = b.dataset.e, a = b.dataset.a, months = Number(b.dataset.m);
+    if (a === 'suspend') { if (confirm('Suspend '+email+'? Their shop hides immediately, and paying does not bring it back.')) act('/api/admin/suspend',{email}); }
+    else if (a === 'unsuspend') act('/api/admin/unsuspend',{email});
+    else if (a === 'reset') issueResetCode(email);
+    else if (a === 'paid') { if (confirm('Record $'+(months*price)+' received from '+email+' and add '+months+' month(s)?')) act('/api/admin/extend',{email, months, paid:true}); }
+    else act('/api/admin/extend',{email, months, paid:false});
   });
+}
+
+// For a seller who can't get the reset email: send them this code on WhatsApp.
+async function issueResetCode(email) {
+  if (!confirm('Make a password reset code for '+email+'? Only send it to the seller after checking it is really them.')) return;
+  try {
+    const { code, expiresInMinutes } = await api('/api/admin/reset-code', { method:'POST', body: JSON.stringify({ email }) });
+    prompt('Send this code to the seller on WhatsApp (valid '+expiresInMinutes+' min). In the app: Sell → Log in → Forgot password → "I already have a code".', code);
+  } catch (e) { alert(e.message); }
 }
 
 async function renderOrders() {

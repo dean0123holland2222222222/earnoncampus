@@ -106,9 +106,24 @@ export const productsForSeller = (sellerId) =>
 export const ordersForSeller = (sellerId) =>
   db.data.orders.filter((o) => o.sellerId === sellerId).sort((a, b) => b.createdAt - a.createdAt)
 
-// A store is "live" (publicly visible + can take orders) while its plan is active
-// or it's still inside the free trial window.
+// A store is "live" (publicly visible + can take orders) while its plan is
+// active. Sellers may trade unverified during the free trial, but once the
+// trial is over an approved ID is required — so nobody can keep selling to
+// students anonymously.
+const TRIAL_MS = 14 * 24 * 60 * 60 * 1000
+
+export function trialEndsAt(seller) {
+  // Older accounts predate the field; fall back to their signup date.
+  return seller.trialEndsAt || (seller.createdAt ? seller.createdAt + TRIAL_MS : 0)
+}
+
+export function isVerified(seller) {
+  return seller?.verification?.status === 'verified'
+}
+
 export function isStoreLive(seller) {
-  if (!seller) return false
-  return seller.planExpiresAt && seller.planExpiresAt > Date.now()
+  if (!seller || seller.suspended) return false
+  const planActive = seller.planExpiresAt && seller.planExpiresAt > Date.now()
+  if (!planActive) return false
+  return isVerified(seller) || Date.now() < trialEndsAt(seller)
 }

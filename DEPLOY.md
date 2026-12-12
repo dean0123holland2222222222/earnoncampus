@@ -40,12 +40,14 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | `NODE_ENV` | `production` |
 | `ADMIN_KEY` | a secret for the `/admin` console |
 | `OPERATOR_ECOCASH_NUMBER` / `OPERATOR_WHATSAPP` | your EcoCash number for seller subscriptions (e.g. `07XXXXXXXX` / `2637XXXXXXXX`) |
+| `OPERATOR_EMAIL` | optional — your email, to be notified when a seller submits an ID for review |
+| `APP_DOWNLOAD_URL` | optional — the Play Store link; once set, shop web pages show "Get the app" |
 | `ANTHROPIC_API_KEY` | optional — enables AI moderation + listing helper (Claude Haiku). Blank = AI off |
-| `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails |
+| `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails. With Resend's default `onboarding@resend.dev` sender, mail only reaches **your own** Resend account email. Until you verify a domain, use **Admin → Sellers → Reset code** and send the code on WhatsApp |
 
 > Render free tier sleeps after ~15 min idle (first request then takes ~30s to wake).
 > **Keep it awake for free:** create a free monitor at **cron-job.org** or **uptimerobot.com**
-> (no card) that GETs `https://<your-render-url>/` every 10 minutes. Photos load from
+> (no card) that GETs `https://<your-render-url>/health` every 10 minutes. Photos load from
 > ImageKit's CDN regardless, so only the first data request after a nap is ever slow.
 
 ## Step 5 — Point the app at the live backend
@@ -68,19 +70,21 @@ install it directly (they may need to allow "install from unknown sources").
 
 ## Step 7 — Google Play (when the APK pilot looks good)
 1. Create a **Google Play Developer account** ($25 one-time) at play.google.com/console.
-2. **Turn on GitHub Pages** for this repo: Settings → Pages → source `main` branch,
-   folder `/docs`. That publishes the two pages Google Play requires:
-   - privacy policy → `https://<user>.github.io/earnoncampus/privacy.html`
-   - account deletion → `https://<user>.github.io/earnoncampus/delete-account.html`
+2. The two pages Google Play requires are served by the backend itself (from `/docs`),
+   so they're live as soon as the backend deploys. Check both open before submitting:
+   - privacy policy → `https://earnoncampus.onrender.com/legal/privacy.html`
+   - account deletion → `https://earnoncampus.onrender.com/legal/delete-account.html`
 
-   These URLs are already referenced in `mobile/src/config.js`, so if your Pages
-   URL differs, update that file too.
+   The app links to these (`mobile/src/config.js`). GitHub Pages is no longer needed.
 3. Build the store bundle: `eas build -p android --profile production` → gives an `.aab`.
 4. In Play Console: create the app → upload the `.aab` → fill the listing
    (name "EarnOnCampus", description, screenshots, the privacy policy URL) → submit for review (1–3 days).
 5. **Data safety form** — declare what the app actually collects, or the listing
    can be pulled later: email address, name, phone number, physical address
-   (delivery), photos, approximate location (seller shop pin), app interactions.
+   (delivery), photos, approximate location (seller shop pin), app interactions,
+   and **government ID / student ID photos** (collected for seller verification,
+   stored privately, kept while the account exists). Play treats ID documents as
+   sensitive, so the listing and policy must both describe why you collect them.
    Say data is encrypted in transit, that users can request deletion, and paste
    the deletion URL from step 2.
 

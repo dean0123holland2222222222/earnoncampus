@@ -10,7 +10,7 @@ import { sendEmail } from './email.js'
 import {
   db, save, sellers, products, orders, reports,
   findSellerByEmail, findSellerBySlug, findSellerById,
-  productsForSeller, ordersForSeller, isStoreLive,
+  productsForSeller, ordersForSeller, isStoreLive, trialEndsAt, isVerified,
 } from './db.js'
 import { hashPassword, verifyPassword, signToken, requireAuth, publicSeller } from './auth.js'
 import { moderateListing, suggestListing, aiEnabled } from './ai.js'
@@ -76,6 +76,40 @@ function saveUploadedImage(file) {
   // local dev: write to disk and serve from /uploads
   fs.writeFileSync(path.join(uploadsDir, name), file.buffer)
   return Promise.resolve(`${BASE_URL}/uploads/${name}`)
+}
+
+// ── ID documents (seller verification) ──────────────────────────────────────
+// These are government and student ID cards, so they are handled quite
+// differently from product photos: never a public URL, never served from a CDN
+// path anyone could guess. In production they go to ImageKit as *private*
+// files, readable only through a short-lived signed URL that the admin console
+// requests. Locally they're written outside the folder express.static serves,
+// and streamed back only to an authenticated operator.
+const docsDir = path.join(__dirname, '..', 'data', 'verification')
+fs.mkdirSync(docsDir, { recursive: true })
+
+const docUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024 }, // 8 MB — ID photos can be large
+  fileFilter: (req, file, cb) => cb(null, Boolean(ALLOWED_IMAGE_TYPES[file.mimetype])),
+})
+
+async function saveIdDocument(file, sellerId) {
+  const ext = sniffExtension(file.buffer)
+  if (!ext) throw Object.assign(new Error('Unsupported image format'), { status: 400 })
+  const name = `${sellerId}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`
+
+  if (IMAGEKIT_ENABLED) {
+    const res = await imagekit.upload({
+      file: file.buffer,
+      fileName: name,
+      folder: '/earnoncampus-verification',
+      isPrivateFile: true, // no public URL at all
+    })
+    return { store: 'imagekit', fileId: res.fileId, filePath: res.filePath }
+  }
+  fs.writeFileSync(path.join(docsDir, name), file.buffer)
+  return { store: 'local', fileName: name }
 }
 
 // Throttle auth endpoints to slow brute-force / abuse. Keyed by client IP.
@@ -175,6 +209,20 @@ function buildWhatsappLink(seller, order) {
   return `https://wa.me/${seller.whatsapp}?text=${encodeURIComponent(msg)}`
 }
 
+// Every free-text field a client can set is trimmed and capped: the whole
+// dataset is one JSON document, so one 200 KB "description" slows every save.
+const clip = (v, max) => String(v ?? '').trim().slice(0, max)
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+// Product images must be http(s) URLs (our own upload endpoint returns these).
+// Anything else — javascript:, data:, a file path — is dropped rather than
+// stored and handed to every buyer's phone and browser.
+function safeImageUrl(v) {
+  const s = String(v ?? '').trim()
+  return /^https?:\/\/[^\s]+$/i.test(s) && s.length <= 500 ? s : null
+}
+
 function publicProduct(p) {
   return { id: p.id, name: p.name, description: p.description, price: p.price, category: p.category, emoji: p.emoji, image: p.image || null, type: p.type === 'service' ? 'service' : 'product', available: p.available !== false }
 }
@@ -183,19 +231,25 @@ function publicProduct(p) {
 app.post('/api/auth/register', authLimiter, async (req, res) => {
   const { email, password, businessName } = req.body || {}
   if (!email || !password || !businessName) return res.status(400).json({ error: 'Email, password and business name are required.' })
+  // A mistyped email can never receive a reset code, so catch it now.
+  if (!EMAIL_RE.test(String(email).trim())) return res.status(400).json({ error: 'That email address doesn’t look right. Please check it.' })
   if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' })
-  if (findSellerByEmail(email)) return res.status(409).json({ error: 'An account with that email already exists.' })
+  if (findSellerByEmail(String(email).trim())) return res.status(409).json({ error: 'An account with that email already exists.' })
 
   const seller = {
     id: newId(),
-    email: String(email).trim(),
+    email: clip(email, 120),
     passwordHash: await hashPassword(password),
-    slug: uniqueSlug(businessName),
-    businessName: String(businessName).trim(),
+    slug: uniqueSlug(clip(businessName, 80)),
+    businessName: clip(businessName, 80),
     tagline: '', whatsapp: '', location: '', hours: '', currency: 'USD', deliveryFee: 0, category: 'Other',
     lat: null, lng: null,
     ecocashNumber: '', ecocashName: '',
     planExpiresAt: Date.now() + TRIAL_DAYS * DAY, // free trial
+    // Sellers may trade unverified during the trial; after this they need an
+    // approved ID for the shop to stay visible.
+    trialEndsAt: Date.now() + TRIAL_DAYS * DAY,
+    verification: { status: 'none', idType: null, reason: null, submittedAt: null },
     createdAt: Date.now(),
   }
   sellers().push(seller)
@@ -214,6 +268,19 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 
 // ── Password reset (6-digit code by email) ──────────────────────────────────
 const RESET_CODE_TTL = 15 * 60 * 1000 // 15 minutes
+// A 6-digit code is only safe if it can't be guessed through: after this many
+// wrong tries the code is thrown away and a new one must be requested. (The IP
+// limiter alone isn't enough — mobile carriers hand out many IPs.)
+const MAX_RESET_ATTEMPTS = 5
+
+async function issueResetCode(seller, ttl) {
+  const code = String(crypto.randomInt(100000, 1000000)) // 6 digits
+  seller.resetCodeHash = await hashPassword(code)
+  seller.resetCodeExpires = Date.now() + ttl
+  seller.resetAttempts = 0
+  await save()
+  return code
+}
 
 // Step 1: request a code. Always responds the same way so we don't reveal
 // which emails have accounts.
@@ -221,10 +288,7 @@ app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim()
   const seller = findSellerByEmail(email)
   if (seller) {
-    const code = String(crypto.randomInt(100000, 1000000)) // 6 digits
-    seller.resetCodeHash = await hashPassword(code)
-    seller.resetCodeExpires = Date.now() + RESET_CODE_TTL
-    await save()
+    const code = await issueResetCode(seller, RESET_CODE_TTL)
     await sendEmail({
       to: seller.email,
       subject: 'Your EarnOnCampus password reset code',
@@ -246,12 +310,24 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
     return res.status(400).json({ error: 'This reset code is invalid or has expired. Please request a new one.' })
   }
   if (!(await verifyPassword(code, seller.resetCodeHash))) {
+    seller.resetAttempts = (seller.resetAttempts || 0) + 1
+    if (seller.resetAttempts >= MAX_RESET_ATTEMPTS) {
+      delete seller.resetCodeHash
+      delete seller.resetCodeExpires
+      delete seller.resetAttempts
+      await save()
+      return res.status(400).json({ error: 'Too many wrong codes. Please request a new one.' })
+    }
+    await save()
     return res.status(400).json({ error: 'Incorrect code. Please check and try again.' })
   }
 
   seller.passwordHash = await hashPassword(newPassword)
   delete seller.resetCodeHash
   delete seller.resetCodeExpires
+  delete seller.resetAttempts
+  // Sign out every other phone on this account (see signToken).
+  seller.tokenVersion = (seller.tokenVersion || 0) + 1
   await save()
   // Log them straight in after a successful reset.
   res.json({ token: signToken(seller), seller: publicSeller(seller) })
@@ -265,8 +341,9 @@ app.get('/api/me', requireAuth, (req, res) => {
 app.put('/api/me', requireAuth, async (req, res) => {
   const s = req.seller
   const b = req.body || {}
-  const fields = ['businessName', 'tagline', 'whatsapp', 'location', 'hours', 'currency', 'category', 'ecocashNumber', 'ecocashName']
-  for (const f of fields) if (b[f] !== undefined) s[f] = String(b[f]).trim()
+  if (b.businessName !== undefined && !clip(b.businessName, 80)) return res.status(400).json({ error: 'Your shop needs a name.' })
+  const limits = { businessName: 80, tagline: 140, whatsapp: 30, location: 120, hours: 80, currency: 8, category: 40, ecocashNumber: 30, ecocashName: 80 }
+  for (const [f, max] of Object.entries(limits)) if (b[f] !== undefined) s[f] = clip(b[f], max)
   if (b.whatsapp !== undefined) s.whatsapp = normalizeWhatsapp(b.whatsapp)
   if (b.deliveryFee !== undefined) s.deliveryFee = Math.max(0, Number(b.deliveryFee) || 0)
   if (b.lat !== undefined) s.lat = b.lat === null ? null : Number(b.lat)
@@ -274,6 +351,73 @@ app.put('/api/me', requireAuth, async (req, res) => {
   await save()
   res.json({ seller: publicSeller(s), live: isStoreLive(s) })
 })
+
+// ── Verification (seller submits an ID card) ─────────────────────────────────
+const ID_TYPES = { student: 'Student ID card', national: 'National ID card' }
+// Optional: where "there's an ID to review" notices go.
+const OPERATOR_EMAIL = process.env.OPERATOR_EMAIL || ''
+
+app.get('/api/me/verification', requireAuth, (req, res) => {
+  const v = req.seller.verification || {}
+  res.json({
+    status: v.status || 'none',
+    idType: v.idType || null,
+    reason: v.reason || null,
+    submittedAt: v.submittedAt || null,
+    trialEndsAt: trialEndsAt(req.seller),
+    required: true,
+    idTypes: ID_TYPES,
+  })
+})
+
+// Submit (or re-submit, after a rejection) an ID document.
+app.post('/api/me/verification', costlyLimiter, requireAuth, docUpload.single('document'), async (req, res) => {
+  const idType = String(req.body?.idType || '')
+  if (!ID_TYPES[idType]) return res.status(400).json({ error: 'Choose whether this is a student ID or a national ID.' })
+  if (!req.file) return res.status(400).json({ error: 'Attach a photo of your ID (JPG, PNG or WebP, under 8 MB).' })
+  if (req.seller.verification?.status === 'verified') return res.status(409).json({ error: 'Your account is already verified.' })
+
+  try {
+    const stored = await saveIdDocument(req.file, req.seller.id)
+    // Replace any previous submission so we never keep more than one document.
+    await deleteIdDocument(req.seller.verification)
+    req.seller.verification = {
+      status: 'pending',
+      idType,
+      document: stored,
+      submittedAt: Date.now(),
+      reason: null,
+    }
+    await save()
+    console.log(`Verification submitted by ${req.seller.slug} (${idType})`)
+    // Tell the operator there's something to review; an unreviewed ID means a
+    // shop that goes dark when its trial ends. Not awaited — never delays the seller.
+    if (OPERATOR_EMAIL) {
+      sendEmail({
+        to: OPERATOR_EMAIL,
+        subject: `ID to review: ${req.seller.businessName}`,
+        text: `${req.seller.businessName} (${req.seller.email}) sent a ${ID_TYPES[idType]} for verification.\n\nReview it in the admin console: ${BASE_URL}/admin`,
+      }).catch(() => {})
+    }
+    res.json({ status: 'pending' })
+  } catch (err) {
+    console.error('verification upload failed:', err.message)
+    if (err.status === 400) return res.status(400).json({ error: 'That file is not a JPG, PNG or WebP photo.' })
+    res.status(502).json({ error: 'Could not upload your ID. Please try again.' })
+  }
+})
+
+// Used when a document is replaced or the account is deleted.
+async function deleteIdDocument(verification) {
+  const doc = verification?.document
+  if (!doc) return
+  try {
+    if (doc.store === 'imagekit' && IMAGEKIT_ENABLED && doc.fileId) await imagekit.deleteFile(doc.fileId)
+    if (doc.store === 'local' && doc.fileName) fs.rmSync(path.join(docsDir, doc.fileName), { force: true })
+  } catch (err) {
+    console.error('could not delete ID document:', err.message)
+  }
+}
 
 // Delete the seller's account and everything personal in it. Google Play
 // requires an in-app path to this, and it must actually erase the data.
@@ -285,6 +429,9 @@ app.delete('/api/me', requireAuth, async (req, res) => {
   if (!password || !(await verifyPassword(password, s.passwordHash))) {
     return res.status(401).json({ error: 'Please enter your current password to delete your account.' })
   }
+
+  // The ID document goes with the account — it must not outlive it.
+  await deleteIdDocument(s.verification)
 
   const myProducts = products().filter((p) => p.sellerId === s.id)
   for (const p of myProducts) products().splice(products().indexOf(p), 1)
@@ -307,7 +454,7 @@ app.get('/api/me/products', requireAuth, (req, res) => {
 
 app.post('/api/me/products', requireAuth, async (req, res) => {
   const { name, description = '', price, category = 'General', emoji = '🛍️', image = '', type = 'product' } = req.body || {}
-  if (!name || price === undefined) return res.status(400).json({ error: 'Name and price are required.' })
+  if (!clip(name, 120) || price === undefined || price === '') return res.status(400).json({ error: 'Name and price are required.' })
 
   const mod = await moderateListing({ name, description, category })
   if (!mod.allowed) {
@@ -316,9 +463,9 @@ app.post('/api/me/products', requireAuth, async (req, res) => {
 
   const product = {
     id: newId(), sellerId: req.seller.id,
-    name: String(name).trim(), description: String(description).trim(),
-    price: Math.max(0, Number(price) || 0), category: String(category).trim() || 'General',
-    emoji: String(emoji).trim() || '🛍️', image: image ? String(image).trim() || null : null,
+    name: clip(name, 120), description: clip(description, 1000),
+    price: Math.max(0, Number(price) || 0), category: clip(category, 40) || 'General',
+    emoji: clip(emoji, 16) || '🛍️', image: safeImageUrl(image),
     type: type === 'service' ? 'service' : 'product',
     available: true, createdAt: Date.now(),
   }
@@ -357,12 +504,13 @@ app.put('/api/me/products/:id', requireAuth, async (req, res) => {
     }
   }
 
-  if (b.name !== undefined) p.name = String(b.name).trim()
-  if (b.description !== undefined) p.description = String(b.description).trim()
+  if (b.name !== undefined && !clip(b.name, 120)) return res.status(400).json({ error: 'Name is required.' })
+  if (b.name !== undefined) p.name = clip(b.name, 120)
+  if (b.description !== undefined) p.description = clip(b.description, 1000)
   if (b.price !== undefined) p.price = Math.max(0, Number(b.price) || 0)
-  if (b.category !== undefined) p.category = String(b.category).trim() || 'General'
-  if (b.emoji !== undefined) p.emoji = String(b.emoji).trim() || '🛍️'
-  if (b.image !== undefined) p.image = b.image ? String(b.image).trim() || null : null
+  if (b.category !== undefined) p.category = clip(b.category, 40) || 'General'
+  if (b.emoji !== undefined) p.emoji = clip(b.emoji, 16) || '🛍️'
+  if (b.image !== undefined) p.image = safeImageUrl(b.image)
   if (b.type !== undefined) p.type = b.type === 'service' ? 'service' : 'product'
   if (b.available !== undefined) p.available = Boolean(b.available)
   await save()
@@ -406,11 +554,22 @@ app.patch('/api/me/orders/:id', requireAuth, async (req, res) => {
 const OPERATOR_ECOCASH = process.env.OPERATOR_ECOCASH_NUMBER || ''
 const OPERATOR_WHATSAPP = process.env.OPERATOR_WHATSAPP || ''
 
+// Public, no login: what the app needs before anyone has an account — e.g. the
+// "No email? Message us on WhatsApp" link on the password-reset screen.
+app.get('/api/info', (req, res) => {
+  res.json({ operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE, trialDays: TRIAL_DAYS })
+})
+
 app.get('/api/me/subscription', requireAuth, (req, res) => {
   res.json({
     price: SUBSCRIPTION_PRICE,
     planExpiresAt: req.seller.planExpiresAt || null,
     live: isStoreLive(req.seller),
+    // Suspended by the operator: paying again must not look like the fix.
+    suspended: Boolean(req.seller.suspended),
+    // True once the trial is over without an approved ID: the shop stays hidden
+    // even with a paid plan, and the app must say so instead of "Active".
+    needsVerification: !isVerified(req.seller) && Date.now() >= trialEndsAt(req.seller),
     trialDays: TRIAL_DAYS,
     ecocashNumber: OPERATOR_ECOCASH,
     operatorWhatsapp: OPERATOR_WHATSAPP,
@@ -436,8 +595,19 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(bufA, bufB)
 }
 
+// One word for "why is this shop (not) visible", so the operator never has to
+// work it out from three dates. Order matters: the first match wins.
+function sellerStatus(s) {
+  const now = Date.now()
+  if (s.suspended) return 'suspended'
+  if (!s.planExpiresAt || s.planExpiresAt <= now) return 'expired'
+  if (!isVerified(s) && now >= trialEndsAt(s)) return 'needs-id'
+  return (s.payments || []).some((p) => p.amount > 0) ? 'paid' : 'trial'
+}
+
 // List all sellers with their plan status (for the admin screen).
 app.get('/api/admin/sellers', adminLimiter, requireAdmin, (req, res) => {
+  const now = Date.now()
   const list = sellers()
     .map((s) => ({
       email: s.email,
@@ -449,10 +619,19 @@ app.get('/api/admin/sellers', adminLimiter, requireAdmin, (req, res) => {
       productCount: productsForSeller(s.id).length,
       planExpiresAt: s.planExpiresAt || null,
       live: isStoreLive(s),
+      status: sellerStatus(s),
+      suspended: Boolean(s.suspended),
+      verification: s.verification?.status || 'none',
+      paidTotal: (s.payments || []).reduce((sum, p) => sum + (p.amount || 0), 0),
       createdAt: s.createdAt,
     }))
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-  res.json({ sellers: list })
+  // Money actually recorded through "Paid +N months", not live shops × price:
+  // shops on their free trial are live but have paid nothing.
+  const since = now - 30 * DAY
+  const collected30d = sellers().reduce((sum, s) =>
+    sum + (s.payments || []).filter((p) => p.at >= since).reduce((a, p) => a + (p.amount || 0), 0), 0)
+  res.json({ sellers: list, collected30d, price: SUBSCRIPTION_PRICE })
 })
 
 // All orders across every shop (for the admin overview), newest first.
@@ -474,23 +653,51 @@ app.get('/api/admin/orders', adminLimiter, requireAdmin, (req, res) => {
 })
 
 // Operator activates/extends a seller after confirming their EcoCash payment.
+// `paid: false` is for free months (e.g. the first friends you onboard): the
+// plan is extended but nothing is recorded as income.
 app.post('/api/admin/extend', adminLimiter, requireAdmin, async (req, res) => {
   const seller = findSellerByEmail(req.body?.email || '')
   if (!seller) return res.status(404).json({ error: 'Seller not found.' })
   const months = Math.max(1, Math.min(12, parseInt(req.body?.months, 10) || 1))
+  const paid = req.body?.paid !== false
   const from = Math.max(Date.now(), seller.planExpiresAt || 0)
   seller.planExpiresAt = from + months * 30 * DAY
+  ;(seller.payments ||= []).push({ at: Date.now(), months, amount: paid ? months * SUBSCRIPTION_PRICE : 0 })
   await save()
   res.json({ email: seller.email, planExpiresAt: seller.planExpiresAt, live: isStoreLive(seller) })
 })
 
-// Suspend a seller (hide their shop immediately) — moderation.
+// Suspend a seller (hide their shop immediately) — moderation. A flag rather
+// than an expired plan: an expired plan tells the seller to pay, and a later
+// "+1 month" would quietly bring a suspended shop back.
 app.post('/api/admin/suspend', adminLimiter, requireAdmin, async (req, res) => {
   const seller = findSellerByEmail(req.body?.email || '')
   if (!seller) return res.status(404).json({ error: 'Seller not found.' })
-  seller.planExpiresAt = Date.now() - 1000
+  seller.suspended = true
+  await save()
+  console.warn(`Seller suspended: ${seller.slug}`)
+  res.json({ email: seller.email, live: isStoreLive(seller) })
+})
+
+app.post('/api/admin/unsuspend', adminLimiter, requireAdmin, async (req, res) => {
+  const seller = findSellerByEmail(req.body?.email || '')
+  if (!seller) return res.status(404).json({ error: 'Seller not found.' })
+  delete seller.suspended
   await save()
   res.json({ email: seller.email, live: isStoreLive(seller) })
+})
+
+// Password help that doesn't depend on email. Until a sending domain is
+// verified, Resend only delivers to the account owner, so a seller locked out
+// would have no way back in. The operator makes a code here and sends it on
+// WhatsApp; the seller types it into the app's "Enter your code" screen.
+const OPERATOR_RESET_TTL = 60 * 60 * 1000 // 1 hour — WhatsApp replies aren't instant
+app.post('/api/admin/reset-code', adminLimiter, requireAdmin, async (req, res) => {
+  const seller = findSellerByEmail(req.body?.email || '')
+  if (!seller) return res.status(404).json({ error: 'Seller not found.' })
+  const code = await issueResetCode(seller, OPERATOR_RESET_TTL)
+  console.log(`Operator issued a reset code for ${seller.slug}`)
+  res.json({ email: seller.email, code, expiresInMinutes: OPERATOR_RESET_TTL / 60000 })
 })
 
 // ════════════════════════ MARKETPLACE + PUBLIC STOREFRONTS ════════════════════════
@@ -513,12 +720,62 @@ app.get('/api/sellers', (req, res) => {
         slug: s.slug, businessName: s.businessName, tagline: s.tagline, category: s.category || 'Other',
         location: s.location, lat: s.lat ?? null, lng: s.lng ?? null,
         productCount: mine.length,
+        verified: isVerified(s),
+        // Item names, so the app's search finds "noodles" or "printing" and not
+        // only shop names. Capped to keep the home-screen payload small.
+        items: mine.slice(0, 40).map((p) => String(p.name || '').slice(0, 60)),
         sample: mine.slice(0, 3).map((p) => p.emoji),
         cover: (mine.find((p) => p.image) || {}).image || null,
       }
     })
     .sort((a, b) => a.businessName.localeCompare(b.businessName))
   res.json({ sellers: list })
+})
+
+// ── Products across all shops ───────────────────────────────────────────────
+// The marketplace home is a product grid, Amazon-style: search "noodles" and
+// see every seller's noodles, not a list of shop names to open one by one.
+function shopSummary(s) {
+  return {
+    slug: s.slug, name: s.businessName, verified: isVerified(s), category: s.category || 'Other',
+    location: s.location || '', hours: s.hours || '', whatsapp: s.whatsapp || '',
+    deliveryFee: Number(s.deliveryFee) || 0, lat: s.lat ?? null, lng: s.lng ?? null,
+  }
+}
+
+// How many of each product have been ordered — real social proof ("12 ordered")
+// in place of star ratings, which we don't have and won't fake.
+function orderedCounts() {
+  const counts = new Map()
+  for (const o of orders()) for (const i of o.items || []) counts.set(i.id, (counts.get(i.id) || 0) + (Number(i.qty) || 1))
+  return counts
+}
+
+app.get('/api/products', (req, res) => {
+  const live = new Map(sellers().filter((s) => isStoreLive(s)).map((s) => [s.id, s]))
+  const counts = orderedCounts()
+  const list = []
+  for (const p of products()) {
+    const s = live.get(p.sellerId)
+    if (!s || p.available === false) continue
+    list.push({ ...publicProduct(p), ordered: counts.get(p.id) || 0, createdAt: p.createdAt || 0, shop: shopSummary(s) })
+  }
+  // Photos first (a wall of emoji tiles looks empty), then newest.
+  list.sort((a, b) => (Number(Boolean(b.image)) - Number(Boolean(a.image))) || (b.createdAt - a.createdAt))
+  res.json({ products: list.slice(0, 500) })
+})
+
+app.get('/api/products/:id', (req, res) => {
+  const p = products().find((x) => x.id === req.params.id)
+  const s = p ? findSellerById(p.sellerId) : null
+  if (!p || p.available === false || !isStoreLive(s)) return res.status(404).json({ error: 'This item isn’t available right now.' })
+  const counts = orderedCounts()
+  res.json({
+    product: { ...publicProduct(p), ordered: counts.get(p.id) || 0 },
+    shop: { ...shopSummary(s), tagline: s.tagline || '', acceptsPayment: Boolean(s.ecocashNumber) },
+    more: productsForSeller(s.id).filter((x) => x.id !== p.id && x.available !== false).slice(0, 10)
+      .map((x) => ({ ...publicProduct(x), ordered: counts.get(x.id) || 0 })),
+  })
 })
 
 // A single store (business + available products).
@@ -531,8 +788,12 @@ app.get('/api/store/:slug', (req, res) => {
       location: s.location, hours: s.hours, currency: s.currency, deliveryFee: s.deliveryFee,
       ecocashNumber: s.ecocashNumber || '', ecocashName: s.ecocashName || '',
       acceptsPayment: Boolean(s.ecocashNumber),
+      verified: isVerified(s),
     },
-    menu: productsForSeller(s.id).filter((p) => p.available !== false).map(publicProduct),
+    menu: (() => {
+      const counts = orderedCounts()
+      return productsForSeller(s.id).filter((p) => p.available !== false).map((p) => ({ ...publicProduct(p), ordered: counts.get(p.id) || 0 }))
+    })(),
   })
 })
 
@@ -610,6 +871,69 @@ app.post('/api/report', costlyLimiter, async (req, res) => {
   res.json({ received: true })
 })
 
+// ── Verification review (operator) ──────────────────────────────────────────
+app.get('/api/admin/verifications', adminLimiter, requireAdmin, (req, res) => {
+  const list = sellers()
+    .filter((s) => s.verification?.status && s.verification.status !== 'none')
+    .map((s) => ({
+      id: s.id,
+      email: s.email,
+      businessName: s.businessName,
+      slug: s.slug,
+      idType: s.verification.idType,
+      idTypeLabel: ID_TYPES[s.verification.idType] || s.verification.idType,
+      status: s.verification.status,
+      reason: s.verification.reason || null,
+      submittedAt: s.verification.submittedAt || null,
+      trialEndsAt: trialEndsAt(s),
+      live: isStoreLive(s),
+    }))
+    .sort((a, b) => (b.submittedAt || 0) - (a.submittedAt || 0))
+  res.json({ verifications: list, pendingCount: list.filter((v) => v.status === 'pending').length })
+})
+
+// Hand the operator a short-lived view of one ID document. Nothing here is
+// cacheable or shareable for long, and the file is never public.
+app.get('/api/admin/verifications/:id/document', adminLimiter, requireAdmin, (req, res) => {
+  const s = findSellerById(req.params.id)
+  const doc = s?.verification?.document
+  if (!doc) return res.status(404).json({ error: 'No document on file.' })
+
+  if (doc.store === 'imagekit') {
+    if (!IMAGEKIT_ENABLED) return res.status(503).json({ error: 'Image storage is not configured.' })
+    const url = imagekit.url({ path: doc.filePath, signed: true, expireSeconds: 300 })
+    return res.json({ url, expiresIn: 300 })
+  }
+  const file = path.join(docsDir, String(doc.fileName || ''))
+  if (!file.startsWith(docsDir) || !fs.existsSync(file)) return res.status(404).json({ error: 'Document file is missing.' })
+  res.setHeader('Cache-Control', 'no-store')
+  res.sendFile(file)
+})
+
+app.post('/api/admin/verifications/:id/decide', adminLimiter, requireAdmin, async (req, res) => {
+  const s = findSellerById(req.params.id)
+  // Only a seller who actually sent a document can be approved or rejected.
+  if (!s?.verification?.document || s.verification.status === 'none') return res.status(404).json({ error: 'No submission found.' })
+  const approve = Boolean(req.body?.approve)
+  const reason = String(req.body?.reason || '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  if (!approve && !reason) return res.status(400).json({ error: 'Give a reason so the seller knows what to fix.' })
+
+  s.verification.status = approve ? 'verified' : 'rejected'
+  s.verification.reason = approve ? null : reason
+  s.verification.decidedAt = Date.now()
+  await save()
+  console.log(`Verification ${s.verification.status} for ${s.slug}`)
+  // Let the seller know — otherwise they only find out by opening Settings.
+  sendEmail({
+    to: s.email,
+    subject: approve ? 'Your EarnOnCampus shop is verified' : 'Your EarnOnCampus ID was not accepted',
+    text: approve
+      ? `Good news — the ID you sent for ${s.businessName} has been approved. Your shop now shows as Verified to buyers.`
+      : `We couldn't accept the ID you sent for ${s.businessName}.\n\nReason: ${reason}\n\nOpen the app, go to Sell → Settings → Verification, and upload a new photo.`,
+  }).catch(() => {})
+  res.json({ id: s.id, status: s.verification.status, live: isStoreLive(s) })
+})
+
 // Operator view of what's been reported.
 app.get('/api/admin/reports', adminLimiter, requireAdmin, (req, res) => {
   const list = reports().slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 200)
@@ -635,8 +959,115 @@ app.delete('/api/admin/products/:id', adminLimiter, requireAdmin, async (req, re
   res.json({ removed: removed.id })
 })
 
-// API-only backend. The frontend is the React Native app in ./mobile.
-app.get('/', (req, res) => res.json({ service: 'earnoncampus-api', status: 'ok' }))
+// Health check (uptime monitors can ping this, or `/`, to keep the free instance awake).
+app.get('/health', (req, res) => res.json({ service: 'earnoncampus-api', status: 'ok' }))
+
+// ════════════════════════ WEB STOREFRONT ════════════════════════
+// Buyers mostly arrive from a WhatsApp group or status, and asking them to
+// install an app to buy one plate of food loses most of them. So every shop
+// also has a plain web page — /s/<slug> — that works in any phone browser:
+// browse, order, pay by EcoCash, hand off to WhatsApp. /shops lists them all.
+// The app remains the seller's tool; this is the buyer's front door.
+const webDir = path.join(__dirname, 'web')
+const marketTemplate = fs.readFileSync(path.join(webDir, 'market.html'), 'utf8')
+// Optional: where "Want to sell? Get the app" points. Left out until set, so
+// the page never links to a store listing that doesn't exist yet.
+const APP_DOWNLOAD_URL = process.env.APP_DOWNLOAD_URL || ''
+
+app.use('/web', express.static(webDir, { index: false, maxAge: '1h' }))
+// Privacy policy + account deletion, served from the same deploy so the app's
+// links work without a separate GitHub Pages step.
+app.use('/legal', express.static(path.join(__dirname, '..', 'docs'), { maxAge: '1h' }))
+
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+// Seller-written text goes into the page only through escHtml (meta tags) or
+// textContent (market.js), and the CSP forbids inline script, so a shop name
+// can't become a script.
+const WEB_CSP = [
+  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' https: data:",
+  "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join('; ')
+
+function sendMarketPage(res, { title, description, image, path: pagePath, status = 200 }) {
+  // WhatsApp builds the link preview from these tags: a shop link with its
+  // name and a photo gets tapped far more than a bare URL.
+  const og = [
+    `<meta property="og:title" content="${escHtml(title)}">`,
+    `<meta property="og:description" content="${escHtml(description)}">`,
+    `<meta property="og:url" content="${escHtml(BASE_URL + pagePath)}">`,
+    '<meta property="og:type" content="website">',
+    '<meta property="og:site_name" content="EarnOnCampus">',
+    image ? `<meta property="og:image" content="${escHtml(image)}">` : '',
+  ].filter(Boolean).join('\n')
+  const html = marketTemplate
+    .replace('{{TITLE}}', escHtml(title))
+    .replace('{{DESCRIPTION}}', escHtml(description))
+    .replace('{{OG}}', og)
+    .replace('{{APP_URL}}', escHtml(APP_DOWNLOAD_URL))
+  res.status(status).set({
+    'Content-Security-Policy': WEB_CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-cache',
+  }).type('html').send(html)
+}
+
+// The home page: every item from every open shop. Served at / too, so the bare
+// domain someone types (or a keep-alive monitor pings) shows the marketplace.
+const homePage = (req, res) => sendMarketPage(res, {
+  title: 'EarnOnCampus — buy from students on campus',
+  description: 'Food, thrift, printing, tutoring and more from students on campus. Order online, pay with EcoCash.',
+  path: '/shops',
+})
+app.get('/', homePage)
+app.get('/shops', homePage)
+
+app.get('/cart', (req, res) => sendMarketPage(res, {
+  title: 'Your cart — EarnOnCampus',
+  description: 'Your EarnOnCampus cart.',
+  path: '/cart',
+}))
+
+// One product, with its own link preview — a seller can share a single item.
+app.get('/p/:id', (req, res) => {
+  const p = products().find((x) => x.id === req.params.id)
+  const s = p ? findSellerById(p.sellerId) : null
+  if (!p || p.available === false || !isStoreLive(s)) {
+    return sendMarketPage(res, {
+      title: 'Item not available — EarnOnCampus',
+      description: 'This item isn’t available right now. See what else is on sale on campus.',
+      path: `/p/${encodeURIComponent(req.params.id)}`,
+      status: 404,
+    })
+  }
+  const priceText = `${p.type === 'service' ? 'from ' : ''}$${Number(p.price).toFixed(2)}`
+  sendMarketPage(res, {
+    title: `${p.name} — ${priceText} · ${s.businessName}`,
+    description: p.description || `Sold by ${s.businessName} on EarnOnCampus. Order online, pay with EcoCash.`,
+    image: safeImageUrl(p.image),
+    path: `/p/${p.id}`,
+  })
+})
+
+app.get('/s/:slug', (req, res) => {
+  const s = findSellerBySlug(req.params.slug)
+  if (!s || !isStoreLive(s)) {
+    return sendMarketPage(res, {
+      title: 'Shop not found — EarnOnCampus',
+      description: 'This shop isn’t open right now. See the other shops on campus.',
+      path: `/s/${encodeURIComponent(req.params.slug)}`,
+      status: 404,
+    })
+  }
+  const cover = productsForSeller(s.id).find((p) => p.available !== false && safeImageUrl(p.image))
+  sendMarketPage(res, {
+    title: `${s.businessName} — order on EarnOnCampus`,
+    description: s.tagline || `Order from ${s.businessName} on campus and pay with EcoCash.`,
+    image: cover ? cover.image : null,
+    path: `/s/${s.slug}`,
+  })
+})
 
 // Operator admin screen (self-contained page; all actions require the admin key).
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'admin.html')))
@@ -659,6 +1090,20 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 // must be logged, never fatal — the marketplace stays up.
 process.on('unhandledRejection', (err) => console.error('Unhandled promise rejection:', err))
 process.on('uncaughtException', (err) => console.error('Uncaught exception:', err))
+
+// Accounts created before ID verification existed have no trialEndsAt, so they
+// would fall back to signup + 14 days — already in the past — and vanish from
+// the marketplace the moment this version deploys. Give each of them a fresh
+// 14 days from first boot to get verified. Runs once: the field is then set.
+{
+  const legacy = sellers().filter((s) => !s.trialEndsAt)
+  if (legacy.length) {
+    const graceEnds = Date.now() + TRIAL_DAYS * DAY
+    for (const s of legacy) s.trialEndsAt = Math.max(graceEnds, (s.createdAt || 0) + TRIAL_DAYS * DAY)
+    await save()
+    console.log(`Verification grace period set for ${legacy.length} existing seller(s).`)
+  }
+}
 
 app.listen(PORT, () => {
   console.log(`EarnOnCampus API listening on http://localhost:${PORT}`)
