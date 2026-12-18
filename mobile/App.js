@@ -13,6 +13,7 @@ import MarketplaceScreen from './src/screens/MarketplaceScreen'
 import StoreScreen from './src/screens/StoreScreen'
 import ProductScreen from './src/screens/ProductScreen'
 import CartScreen from './src/screens/CartScreen'
+import YouScreen from './src/screens/YouScreen'
 import SellScreen from './src/screens/SellScreen'
 
 const Stack = createNativeStackNavigator()
@@ -74,6 +75,7 @@ function Tabs() {
           ),
         }}
       />
+      <Tab.Screen name="You" component={YouScreen} options={{ tabBarLabel: 'You' }} />
       <Tab.Screen name="Sell" component={SellScreen} options={{ tabBarLabel: 'Sell' }} />
     </Tab.Navigator>
   )

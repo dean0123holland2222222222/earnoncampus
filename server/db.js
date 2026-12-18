@@ -94,8 +94,9 @@ export const reports = () => (db.data.reports ||= [])
 export const findSellerByEmail = (email) =>
   db.data.sellers.find((s) => s.email.toLowerCase() === String(email).toLowerCase())
 
+// Buyer-only accounts have slug null: never let an empty lookup match them.
 export const findSellerBySlug = (slug) =>
-  db.data.sellers.find((s) => s.slug === slug)
+  slug ? db.data.sellers.find((s) => s.slug === slug) : undefined
 
 export const findSellerById = (id) =>
   db.data.sellers.find((s) => s.id === id)
@@ -121,8 +122,12 @@ export function isVerified(seller) {
   return seller?.verification?.status === 'verified'
 }
 
+// One account type for buying and selling: an account becomes a shop when it
+// gets a slug (POST /api/me/shop). Accounts made before that split always have one.
+export const hasShop = (seller) => Boolean(seller?.slug)
+
 export function isStoreLive(seller) {
-  if (!seller || seller.suspended) return false
+  if (!seller || seller.suspended || !hasShop(seller)) return false
   const planActive = seller.planExpiresAt && seller.planExpiresAt > Date.now()
   if (!planActive) return false
   return isVerified(seller) || Date.now() < trialEndsAt(seller)

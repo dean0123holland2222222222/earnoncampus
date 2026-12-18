@@ -30,23 +30,45 @@ export function signToken(seller) {
   return jwt.sign({ sub: seller.id, email: seller.email, v: seller.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_TTL })
 }
 
-// Express middleware: requires a valid Bearer token, attaches req.seller.
-export function requireAuth(req, res, next) {
-  const header = req.headers.authorization || ''
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null
-  if (!token) return res.status(401).json({ error: 'Please log in.' })
+// Resolve a Bearer token to an account. Returns { seller } or { error }.
+function accountFromToken(token) {
   try {
     const payload = jwt.verify(token, JWT_SECRET)
     const seller = findSellerById(payload.sub)
-    if (!seller) return res.status(401).json({ error: 'Account not found.' })
-    if ((payload.v || 0) !== (seller.tokenVersion || 0)) {
-      return res.status(401).json({ error: 'Your password was changed. Please log in again.' })
-    }
-    req.seller = seller
-    next()
+    if (!seller) return { error: 'Account not found.' }
+    if ((payload.v || 0) !== (seller.tokenVersion || 0)) return { error: 'Your password was changed. Please log in again.' }
+    return { seller }
   } catch {
-    return res.status(401).json({ error: 'Your session has expired. Please log in again.' })
+    return { error: 'Your session has expired. Please log in again.' }
   }
+}
+
+const bearer = (req) => {
+  const header = req.headers.authorization || ''
+  return header.startsWith('Bearer ') ? header.slice(7) : null
+}
+
+// Express middleware: requires a valid Bearer token, attaches req.seller.
+// (Every account lives in `sellers`, shop or not — see hasShop in db.js.)
+export function requireAuth(req, res, next) {
+  const token = bearer(req)
+  if (!token) return res.status(401).json({ error: 'Please log in.' })
+  const { seller, error } = accountFromToken(token)
+  if (error) return res.status(401).json({ error })
+  req.seller = seller
+  next()
+}
+
+// For routes guests may use too (placing an order from a web shop link). No
+// token: carry on as a guest. A token that no longer works is still an error,
+// so an app user's order never silently drops out of their order history.
+export function optionalAuth(req, res, next) {
+  const token = bearer(req)
+  if (!token) return next()
+  const { seller, error } = accountFromToken(token)
+  if (error) return res.status(401).json({ error })
+  req.seller = seller
+  next()
 }
 
 // Strip secrets before sending a seller object to the client.
@@ -54,6 +76,10 @@ export function publicSeller(s) {
   return {
     id: s.id,
     email: s.email,
+    // The person behind the account (prefills checkout); separate from the shop.
+    name: s.name || '',
+    phone: s.phone || '',
+    hasShop: Boolean(s.slug),
     slug: s.slug,
     businessName: s.businessName,
     tagline: s.tagline,

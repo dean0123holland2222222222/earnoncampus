@@ -609,19 +609,21 @@ function VerificationCard() {
 }
 
 // Deleting is permanent, so it asks for the password rather than a single tap.
-function DeleteAccountModal({ visible, onClose }) {
-  const { logout } = useAuth()
+// Also used from the You tab, where the account may have no shop.
+export function DeleteAccountModal({ visible, onClose }) {
+  const { seller, logout } = useAuth()
   const insets = useSafeAreaInsets()
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
+  const hasShop = Boolean(seller?.hasShop)
 
   const confirm = async () => {
     setErr(null); setBusy(true)
     try {
       await api('/me', { method: 'DELETE', auth: true, body: { password } })
       await logout()
-      Alert.alert('Account deleted', 'Your shop and listings have been removed.')
+      Alert.alert('Account deleted', hasShop ? 'Your account, shop and listings have been removed.' : 'Your account and your details have been removed.')
     } catch (e) {
       setErr(e.message)
     } finally {
@@ -638,7 +640,9 @@ function DeleteAccountModal({ visible, onClose }) {
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 48 }}>
           <Text style={styles.help}>
-            This permanently removes your shop, your listings and your photos. Past orders are kept for records but stripped of customer details. This cannot be undone.
+            {hasShop
+              ? 'This permanently removes your account, your shop, your listings and your photos. Past orders are kept for records but stripped of personal details. This cannot be undone.'
+              : 'This permanently removes your account and your order history. Sellers keep a record of past sales, but without your name or phone number. This cannot be undone.'}
           </Text>
           <Field label="Your password" value={password} onChangeText={setPassword} secureTextEntry />
           {err ? <Text style={[styles.muted, { color: colors.danger }]}>{err}</Text> : null}

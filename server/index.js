@@ -10,9 +10,9 @@ import { sendEmail } from './email.js'
 import {
   db, save, sellers, products, orders, reports,
   findSellerByEmail, findSellerBySlug, findSellerById,
-  productsForSeller, ordersForSeller, isStoreLive, trialEndsAt, isVerified,
+  productsForSeller, ordersForSeller, isStoreLive, trialEndsAt, isVerified, hasShop,
 } from './db.js'
-import { hashPassword, verifyPassword, signToken, requireAuth, publicSeller } from './auth.js'
+import { hashPassword, verifyPassword, signToken, requireAuth, optionalAuth, publicSeller } from './auth.js'
 import { moderateListing, suggestListing, aiEnabled } from './ai.js'
 
 const DEFAULT_CATEGORIES = ['Food', 'Drinks', 'Fashion', 'Thrift', 'Beauty', 'Electronics', 'Repairs', 'Tutoring', 'Academic', 'Printing', 'Design', 'Events', 'Airtime', 'Services', 'Other']
@@ -39,6 +39,24 @@ if (IMAGEKIT_ENABLED) {
     publicKey: process.env.IMAGEKIT_PUBLIC_KEY,
     privateKey: process.env.IMAGEKIT_PRIVATE_KEY,
     urlEndpoint: process.env.IMAGEKIT_URL_ENDPOINT,
+  })
+}
+
+// Local debugging only (LOG_REQUESTS=1): one line per request, so you can see
+// what a phone on the LAN is actually asking for (e.g. photos that won't show).
+if (process.env.LOG_REQUESTS) {
+  app.use((req, res, next) => {
+    const t = Date.now()
+    if (req.method !== 'GET') console.log(`${req.ip} ${req.method} ${req.originalUrl} … started (${req.headers['content-length'] || '?'} bytes)`)
+    res.on('finish', () => console.log(`${req.ip} ${req.method} ${req.originalUrl} → ${res.statusCode} (${Date.now() - t} ms)`))
+    res.on('close', () => { if (!res.writableFinished) console.log(`${req.ip} ${req.method} ${req.originalUrl} ✗ connection dropped after ${Date.now() - t} ms`) })
+    next()
+  })
+  // Reports from the app's dev diagnostics (mobile/src/devlog.js).
+  app.all('/dev/log', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
+    const size = req.method === 'POST' ? ` [body ${Buffer.byteLength(req.body || '')} bytes]` : ''
+    console.log(`[device] ${req.query.e || ''} ${req.query.d || ''}${size}`)
+    res.status(204).end()
   })
 }
 
@@ -228,33 +246,63 @@ function publicProduct(p) {
 }
 
 // ════════════════════════ AUTH ════════════════════════
-app.post('/api/auth/register', authLimiter, async (req, res) => {
-  const { email, password, businessName } = req.body || {}
-  if (!email || !password || !businessName) return res.status(400).json({ error: 'Email, password and business name are required.' })
-  // A mistyped email can never receive a reset code, so catch it now.
-  if (!EMAIL_RE.test(String(email).trim())) return res.status(400).json({ error: 'That email address doesn’t look right. Please check it.' })
-  if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' })
-  if (findSellerByEmail(String(email).trim())) return res.status(409).json({ error: 'An account with that email already exists.' })
+// One account for buying and selling, like Amazon: sign up with your name, then
+// order (the app requires an account to check out, for order history) and/or
+// open a shop later with POST /api/me/shop.
 
-  const seller = {
-    id: newId(),
-    email: clip(email, 120),
-    passwordHash: await hashPassword(password),
+// Turn an account into a shop. The free trial starts now — not at sign-up — so
+// someone who only ever bought things doesn't find their trial used up.
+function startShop(account, businessName) {
+  const now = Date.now()
+  Object.assign(account, {
     slug: uniqueSlug(clip(businessName, 80)),
     businessName: clip(businessName, 80),
     tagline: '', whatsapp: '', location: '', hours: '', currency: 'USD', deliveryFee: 0, category: 'Other',
     lat: null, lng: null,
     ecocashNumber: '', ecocashName: '',
-    planExpiresAt: Date.now() + TRIAL_DAYS * DAY, // free trial
+    planExpiresAt: now + TRIAL_DAYS * DAY, // free trial
     // Sellers may trade unverified during the trial; after this they need an
     // approved ID for the shop to stay visible.
-    trialEndsAt: Date.now() + TRIAL_DAYS * DAY,
+    trialEndsAt: now + TRIAL_DAYS * DAY,
     verification: { status: 'none', idType: null, reason: null, submittedAt: null },
+    shopCreatedAt: now,
+  })
+}
+
+app.post('/api/auth/register', authLimiter, async (req, res) => {
+  const { email, password, name, businessName } = req.body || {}
+  // App versions before accounts were split send a business name instead of a
+  // person's name: keep creating the shop at sign-up for them.
+  if (!email || !password || !(clip(name, 80) || clip(businessName, 80))) return res.status(400).json({ error: 'Your name, email and password are required.' })
+  // A mistyped email can never receive a reset code, so catch it now.
+  if (!EMAIL_RE.test(String(email).trim())) return res.status(400).json({ error: 'That email address doesn’t look right. Please check it.' })
+  if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' })
+  if (findSellerByEmail(String(email).trim())) return res.status(409).json({ error: 'An account with that email already exists. Log in instead.' })
+
+  const account = {
+    id: newId(),
+    email: clip(email, 120),
+    passwordHash: await hashPassword(password),
+    name: clip(name, 80),
+    phone: '',
+    slug: null,
+    businessName: '',
     createdAt: Date.now(),
   }
-  sellers().push(seller)
+  if (clip(businessName, 80)) startShop(account, businessName)
+  sellers().push(account)
   await save()
-  res.json({ token: signToken(seller), seller: publicSeller(seller) })
+  res.json({ token: signToken(account), seller: publicSeller(account) })
+})
+
+app.post('/api/me/shop', requireAuth, async (req, res) => {
+  const s = req.seller
+  if (hasShop(s)) return res.status(409).json({ error: 'You already have a shop.' })
+  const businessName = clip(req.body?.businessName, 80)
+  if (!businessName) return res.status(400).json({ error: 'Your shop needs a name.' })
+  startShop(s, businessName)
+  await save()
+  res.json({ seller: publicSeller(s), live: isStoreLive(s) })
 })
 
 app.post('/api/auth/login', authLimiter, async (req, res) => {
@@ -341,15 +389,51 @@ app.get('/api/me', requireAuth, (req, res) => {
 app.put('/api/me', requireAuth, async (req, res) => {
   const s = req.seller
   const b = req.body || {}
-  if (b.businessName !== undefined && !clip(b.businessName, 80)) return res.status(400).json({ error: 'Your shop needs a name.' })
-  const limits = { businessName: 80, tagline: 140, whatsapp: 30, location: 120, hours: 80, currency: 8, category: 40, ecocashNumber: 30, ecocashName: 80 }
-  for (const [f, max] of Object.entries(limits)) if (b[f] !== undefined) s[f] = clip(b[f], max)
-  if (b.whatsapp !== undefined) s.whatsapp = normalizeWhatsapp(b.whatsapp)
-  if (b.deliveryFee !== undefined) s.deliveryFee = Math.max(0, Number(b.deliveryFee) || 0)
-  if (b.lat !== undefined) s.lat = b.lat === null ? null : Number(b.lat)
-  if (b.lng !== undefined) s.lng = b.lng === null ? null : Number(b.lng)
+  // The person: anyone can update these.
+  if (b.name !== undefined && !clip(b.name, 80)) return res.status(400).json({ error: 'Please enter your name.' })
+  if (b.name !== undefined) s.name = clip(b.name, 80)
+  if (b.phone !== undefined) s.phone = clip(b.phone, 30)
+  // The shop: only once there is one (otherwise a slug-less account would
+  // half-become a shop through the back door).
+  if (hasShop(s)) {
+    if (b.businessName !== undefined && !clip(b.businessName, 80)) return res.status(400).json({ error: 'Your shop needs a name.' })
+    const limits = { businessName: 80, tagline: 140, whatsapp: 30, location: 120, hours: 80, currency: 8, category: 40, ecocashNumber: 30, ecocashName: 80 }
+    for (const [f, max] of Object.entries(limits)) if (b[f] !== undefined) s[f] = clip(b[f], max)
+    if (b.whatsapp !== undefined) s.whatsapp = normalizeWhatsapp(b.whatsapp)
+    if (b.deliveryFee !== undefined) s.deliveryFee = Math.max(0, Number(b.deliveryFee) || 0)
+    if (b.lat !== undefined) s.lat = b.lat === null ? null : Number(b.lat)
+    if (b.lng !== undefined) s.lng = b.lng === null ? null : Number(b.lng)
+  }
   await save()
   res.json({ seller: publicSeller(s), live: isStoreLive(s) })
+})
+
+// Seller-only routes: an account without a shop gets a clear answer instead of
+// half-working (adding products to a shop that doesn't exist).
+function requireShop(req, res, next) {
+  if (!hasShop(req.seller)) return res.status(403).json({ error: 'Create your shop first (Sell tab).' })
+  next()
+}
+
+// The buyer's order history: everything this account ordered in the app.
+app.get('/api/me/purchases', requireAuth, (req, res) => {
+  const list = orders()
+    .filter((o) => o.buyerId === req.seller.id)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    .slice(0, 200)
+    .map((o) => {
+      const shop = findSellerById(o.sellerId)
+      const open = shop && hasShop(shop) && !o.shopDeleted
+      return {
+        id: o.id, reference: o.reference, createdAt: o.createdAt, status: o.status,
+        total: o.total, items: (o.items || []).map((i) => ({ id: i.id, name: i.name, price: i.price, qty: i.qty })),
+        shop: open
+          ? { slug: shop.slug, name: shop.businessName, live: isStoreLive(shop), ecocashNumber: shop.ecocashNumber || '', ecocashName: shop.ecocashName || '' }
+          : { slug: null, name: 'A shop that has closed', live: false, ecocashNumber: '', ecocashName: '' },
+        whatsappUrl: open ? buildWhatsappLink(shop, o) : null,
+      }
+    })
+  res.json({ orders: list })
 })
 
 // ── Verification (seller submits an ID card) ─────────────────────────────────
@@ -357,7 +441,7 @@ const ID_TYPES = { student: 'Student ID card', national: 'National ID card' }
 // Optional: where "there's an ID to review" notices go.
 const OPERATOR_EMAIL = process.env.OPERATOR_EMAIL || ''
 
-app.get('/api/me/verification', requireAuth, (req, res) => {
+app.get('/api/me/verification', requireAuth, requireShop, (req, res) => {
   const v = req.seller.verification || {}
   res.json({
     status: v.status || 'none',
@@ -371,7 +455,7 @@ app.get('/api/me/verification', requireAuth, (req, res) => {
 })
 
 // Submit (or re-submit, after a rejection) an ID document.
-app.post('/api/me/verification', costlyLimiter, requireAuth, docUpload.single('document'), async (req, res) => {
+app.post('/api/me/verification', costlyLimiter, requireAuth, requireShop, docUpload.single('document'), async (req, res) => {
   const idType = String(req.body?.idType || '')
   if (!ID_TYPES[idType]) return res.status(400).json({ error: 'Choose whether this is a student ID or a national ID.' })
   if (!req.file) return res.status(400).json({ error: 'Attach a photo of your ID (JPG, PNG or WebP, under 8 MB).' })
@@ -437,22 +521,29 @@ app.delete('/api/me', requireAuth, async (req, res) => {
   for (const p of myProducts) products().splice(products().indexOf(p), 1)
 
   for (const o of orders()) {
-    if (o.sellerId !== s.id) continue
-    o.customer = { name: 'Removed', phone: '', address: '', note: '' }
-    o.shopDeleted = true
+    if (o.sellerId === s.id) {
+      o.customer = { name: 'Removed', phone: '', address: '', note: '' }
+      o.shopDeleted = true
+    }
+    // Orders this account placed as a buyer: the seller keeps the sale, but
+    // not who it was.
+    if (o.buyerId === s.id) {
+      o.customer = { name: 'Removed', phone: '', address: '', note: '' }
+      delete o.buyerId
+    }
   }
 
   sellers().splice(sellers().indexOf(s), 1)
   await save()
-  console.log(`Account deleted: ${s.slug} (${myProducts.length} products removed)`)
+  console.log(`Account deleted: ${s.slug || '(buyer account)'} (${myProducts.length} products removed)`)
   res.json({ deleted: true })
 })
 
-app.get('/api/me/products', requireAuth, (req, res) => {
+app.get('/api/me/products', requireAuth, requireShop, (req, res) => {
   res.json({ products: productsForSeller(req.seller.id) })
 })
 
-app.post('/api/me/products', requireAuth, async (req, res) => {
+app.post('/api/me/products', requireAuth, requireShop, async (req, res) => {
   const { name, description = '', price, category = 'General', emoji = '🛍️', image = '', type = 'product' } = req.body || {}
   if (!clip(name, 120) || price === undefined || price === '') return res.status(400).json({ error: 'Name and price are required.' })
 
@@ -475,7 +566,7 @@ app.post('/api/me/products', requireAuth, async (req, res) => {
 })
 
 // Upload a product photo; returns a public URL to store on a product.
-app.post('/api/upload', costlyLimiter, requireAuth, upload.single('photo'), async (req, res) => {
+app.post('/api/upload', costlyLimiter, requireAuth, requireShop, upload.single('photo'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No image uploaded (must be an image under 6 MB).' })
   try {
     const url = await saveUploadedImage(req.file)
@@ -487,7 +578,7 @@ app.post('/api/upload', costlyLimiter, requireAuth, upload.single('photo'), asyn
   }
 })
 
-app.put('/api/me/products/:id', requireAuth, async (req, res) => {
+app.put('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
   const p = products().find((x) => x.id === req.params.id && x.sellerId === req.seller.id)
   if (!p) return res.status(404).json({ error: 'Product not found.' })
   const b = req.body || {}
@@ -518,7 +609,7 @@ app.put('/api/me/products/:id', requireAuth, async (req, res) => {
 })
 
 // AI: draft a description + category from a product name. Returns {} if AI is off.
-app.post('/api/me/assist', costlyLimiter, requireAuth, async (req, res) => {
+app.post('/api/me/assist', costlyLimiter, requireAuth, requireShop, async (req, res) => {
   const name = String(req.body?.name || '').trim()
   if (!name) return res.status(400).json({ error: 'Enter a name first.' })
   const categories = Array.isArray(req.body?.categories) && req.body.categories.length ? req.body.categories : DEFAULT_CATEGORIES
@@ -526,7 +617,7 @@ app.post('/api/me/assist', costlyLimiter, requireAuth, async (req, res) => {
   res.json({ suggestion, enabled: aiEnabled() })
 })
 
-app.delete('/api/me/products/:id', requireAuth, async (req, res) => {
+app.delete('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
   const idx = products().findIndex((x) => x.id === req.params.id && x.sellerId === req.seller.id)
   if (idx === -1) return res.status(404).json({ error: 'Product not found.' })
   products().splice(idx, 1)
@@ -534,12 +625,12 @@ app.delete('/api/me/products/:id', requireAuth, async (req, res) => {
   res.json({ ok: true })
 })
 
-app.get('/api/me/orders', requireAuth, (req, res) => {
+app.get('/api/me/orders', requireAuth, requireShop, (req, res) => {
   res.json({ orders: ordersForSeller(req.seller.id) })
 })
 
 // Seller manually marks an order paid/pending (payments happen via EcoCash off-app).
-app.patch('/api/me/orders/:id', requireAuth, async (req, res) => {
+app.patch('/api/me/orders/:id', requireAuth, requireShop, async (req, res) => {
   const order = orders().find((o) => o.id === req.params.id && o.sellerId === req.seller.id)
   if (!order) return res.status(404).json({ error: 'Order not found.' })
   const status = req.body?.status === 'paid' ? 'paid' : 'pending'
@@ -560,7 +651,7 @@ app.get('/api/info', (req, res) => {
   res.json({ operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE, trialDays: TRIAL_DAYS })
 })
 
-app.get('/api/me/subscription', requireAuth, (req, res) => {
+app.get('/api/me/subscription', requireAuth, requireShop, (req, res) => {
   res.json({
     price: SUBSCRIPTION_PRICE,
     planExpiresAt: req.seller.planExpiresAt || null,
@@ -609,6 +700,7 @@ function sellerStatus(s) {
 app.get('/api/admin/sellers', adminLimiter, requireAdmin, (req, res) => {
   const now = Date.now()
   const list = sellers()
+    .filter((s) => hasShop(s)) // buyer-only accounts aren't sellers
     .map((s) => ({
       email: s.email,
       businessName: s.businessName,
@@ -631,7 +723,8 @@ app.get('/api/admin/sellers', adminLimiter, requireAdmin, (req, res) => {
   const since = now - 30 * DAY
   const collected30d = sellers().reduce((sum, s) =>
     sum + (s.payments || []).filter((p) => p.at >= since).reduce((a, p) => a + (p.amount || 0), 0), 0)
-  res.json({ sellers: list, collected30d, price: SUBSCRIPTION_PRICE })
+  const buyerAccounts = sellers().filter((s) => !hasShop(s)).length
+  res.json({ sellers: list, collected30d, price: SUBSCRIPTION_PRICE, buyerAccounts })
 })
 
 // All orders across every shop (for the admin overview), newest first.
@@ -800,7 +893,9 @@ app.get('/api/store/:slug', (req, res) => {
 // Place an order. Payment is manual: the buyer sends EcoCash to the seller's
 // number and confirms on WhatsApp. We record the order (status "pending") and
 // return the seller's EcoCash details + a WhatsApp handoff link.
-app.post('/api/store/:slug/order', costlyLimiter, async (req, res) => {
+// Web shop links stay guest checkout; the app sends the buyer's token so the
+// order lands in their history (GET /api/me/purchases).
+app.post('/api/store/:slug/order', costlyLimiter, optionalAuth, async (req, res) => {
   const s = findSellerBySlug(req.params.slug)
   if (!s || !isStoreLive(s)) return res.status(404).json({ error: 'Store not found.' })
   const body = req.body && typeof req.body === 'object' ? req.body : {}
@@ -833,6 +928,13 @@ app.post('/api/store/:slug/order', costlyLimiter, async (req, res) => {
   const reference = `ORD-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
 
   const order = { id: newId(), sellerId: s.id, reference, items: lineItems, customer: cust, total, status: 'pending', createdAt: Date.now() }
+  const buyer = req.seller
+  if (buyer) {
+    order.buyerId = buyer.id
+    // Remember what they typed so the next checkout is already filled in.
+    if (!buyer.name) buyer.name = cust.name
+    buyer.phone = cust.phone
+  }
   orders().push(order)
   await save()
 
@@ -1096,7 +1198,7 @@ process.on('uncaughtException', (err) => console.error('Uncaught exception:', er
 // the marketplace the moment this version deploys. Give each of them a fresh
 // 14 days from first boot to get verified. Runs once: the field is then set.
 {
-  const legacy = sellers().filter((s) => !s.trialEndsAt)
+  const legacy = sellers().filter((s) => hasShop(s) && !s.trialEndsAt)
   if (legacy.length) {
     const graceEnds = Date.now() + TRIAL_DAYS * DAY
     for (const s of legacy) s.trialEndsAt = Math.max(graceEnds, (s.createdAt || 0) + TRIAL_DAYS * DAY)

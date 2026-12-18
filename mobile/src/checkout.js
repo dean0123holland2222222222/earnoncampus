@@ -3,6 +3,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from './api'
+import { useAuth } from './auth'
 import { saveRecentOrder } from './cart'
 import { openWhatsapp } from './store-ui'
 import { Button, Field } from './ui'
@@ -16,19 +17,25 @@ const ME_KEY = 'eoc_me' // buyer's name/phone/address, remembered for next time
 // confirmation stays on screen after that shop's items leave the cart.
 export function CheckoutModal({ checkout, onClose, onPlaced }) {
   const insets = useSafeAreaInsets()
+  const { seller, refresh } = useAuth()
   const visible = Boolean(checkout)
   const [form, setForm] = useState({ name: '', phone: '', address: '', note: '' })
   const [stage, setStage] = useState('form')
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
 
+  // Name and phone come from the account (the server saves the phone used at
+  // each checkout); the delivery spot is only remembered on this phone.
   useEffect(() => {
     if (!visible) return
     setStage('form'); setError(null); setResult(null)
     AsyncStorage.getItem(ME_KEY)
-      .then((raw) => { const me = raw ? JSON.parse(raw) : {}; setForm({ name: me.name || '', phone: me.phone || '', address: me.address || '', note: '' }) })
+      .then((raw) => {
+        const me = raw ? JSON.parse(raw) : {}
+        setForm({ name: seller?.name || me.name || '', phone: seller?.phone || me.phone || '', address: me.address || '', note: '' })
+      })
       .catch(() => {})
-  }, [visible])
+  }, [visible]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!checkout) return null
   const subtotal = checkout.lines.reduce((s, l) => s + l.price * l.qty, 0)
@@ -42,9 +49,11 @@ export function CheckoutModal({ checkout, onClose, onPlaced }) {
     try {
       const data = await api(`/store/${checkout.slug}/order`, {
         method: 'POST',
+        auth: true, // ties the order to the account → "Your orders" in the You tab
         body: { items: checkout.lines.map((l) => ({ id: l.id, qty: l.qty })), customer: form },
       })
       AsyncStorage.setItem(ME_KEY, JSON.stringify({ name: form.name, phone: form.phone, address: form.address })).catch(() => {})
+      refresh() // pick up the phone number the server just saved
       await saveRecentOrder({ ...data, shopName: checkout.shopName })
       setResult(data)
       setStage('placed')
@@ -93,6 +102,7 @@ export function CheckoutModal({ checkout, onClose, onPlaced }) {
                 <Text style={[styles.body, { textAlign: 'center' }]}>This shop has no WhatsApp number yet — keep your reference and contact them directly.</Text>
               )}
               <Text style={[styles.muted, { textAlign: 'center', marginTop: space.sm }]}>Send proof of payment on WhatsApp so they confirm and deliver.</Text>
+              <Text style={[styles.muted, { textAlign: 'center', marginTop: space.sm }]}>You can find this order any time under You → Your orders.</Text>
             </View>
             <Button title="Done" variant="plain" style={{ marginTop: space.md, borderRadius: radius.pill }} onPress={onClose} />
           </ScrollView>

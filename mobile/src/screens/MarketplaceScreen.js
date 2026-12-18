@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import * as Location from 'expo-location'
 import { api } from '../api'
 import { distanceKm } from '../geo'
-import { CategoryStrip, InfoStrip, ProductCard, StoreHeader, storeStyles } from '../store-ui'
+import { CategoryStrip, InfoStrip, Photo, ProductCard, StoreHeader, storeStyles } from '../store-ui'
 import { colors, radius, space } from '../theme'
 
 // The buyer's home: every item from every open shop in a two-column grid,
@@ -153,9 +153,7 @@ const ShopsRow = memo(function ShopsRow({ shops, onOpen }) {
         {shops.map((s) => (
           <Pressable key={s.slug} onPress={() => onOpen(s.slug)} style={({ pressed }) => [{ width: 112 }, pressed && { opacity: 0.6 }]}>
             <View style={styles.cover}>
-              {s.cover
-                ? <Image source={{ uri: s.cover }} style={styles.fill} />
-                : <Text style={styles.initial}>{(s.businessName || '?').trim().charAt(0).toUpperCase()}</Text>}
+              <Photo uri={s.cover} fallback={<Text style={styles.initial}>{(s.businessName || '?').trim().charAt(0).toUpperCase()}</Text>} />
             </View>
             <Text numberOfLines={2} style={styles.shopName}>
               {s.businessName}{s.verified ? <Text style={{ color: colors.success }}> ✓</Text> : null}
@@ -172,7 +170,6 @@ const styles = StyleSheet.create({
   band: { backgroundColor: colors.surface, paddingVertical: space.md, paddingLeft: space.md, marginTop: space.sm },
   bandTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 18, color: colors.ink, marginBottom: space.sm },
   cover: { width: 112, height: 112, borderRadius: radius.sm, backgroundColor: colors.wash, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  fill: { width: '100%', height: '100%' },
   initial: { fontFamily: 'Fraunces_600SemiBold', fontSize: 40, color: colors.accent },
   shopName: { fontFamily: 'Inter_600SemiBold', fontSize: 13, lineHeight: 17, color: colors.ink, marginTop: 5 },
   shopSub: { fontFamily: 'Inter_400Regular', fontSize: 12, color: colors.muted },

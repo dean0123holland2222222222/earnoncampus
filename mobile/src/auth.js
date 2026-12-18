@@ -44,9 +44,21 @@ export function AuthProvider({ children }) {
     await persist(token, seller)
   }
 
-  async function register(businessName, email, password) {
-    const { token, seller } = await api('/auth/register', { method: 'POST', body: { businessName, email, password } })
+  // One account for buying and selling: sign up with your own name; a shop is
+  // a separate step (createShop) from the Sell tab.
+  async function register(name, email, password) {
+    const { token, seller } = await api('/auth/register', { method: 'POST', body: { name, email, password } })
     await persist(token, seller)
+  }
+
+  async function createShop(businessName) {
+    const { seller } = await api('/me/shop', { method: 'POST', auth: true, body: { businessName } })
+    setSeller(seller)
+  }
+
+  async function updateMe(fields) {
+    const { seller } = await api('/me', { method: 'PUT', auth: true, body: fields })
+    setSeller(seller)
   }
 
   async function logout() {
@@ -74,7 +86,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ seller, loading, login, register, logout, refresh, setSeller, forgotPassword, resetPassword }}>
+    <AuthContext.Provider value={{ seller, loading, login, register, createShop, updateMe, logout, refresh, setSeller, forgotPassword, resetPassword }}>
       {children}
     </AuthContext.Provider>
   )

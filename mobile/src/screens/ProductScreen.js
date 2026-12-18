@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { api } from '../api'
 import { useCart } from '../cart'
-import { askText, openWhatsapp, ProductCard, ReportModal, StoreHeader, storeStyles, toast, waLink } from '../store-ui'
+import { askText, openWhatsapp, Photo, ProductCard, ReportModal, StoreHeader, storeStyles, toast, waLink } from '../store-ui'
 import { Button, Price } from '../ui'
 import { colors, radius, space } from '../theme'
 
@@ -61,7 +61,7 @@ export default function ProductScreen({ route, navigation }) {
 
         <View style={styles.main}>
           <View style={styles.imgWrap}>
-            {p.image ? <Image source={{ uri: p.image }} style={styles.img} resizeMode="cover" /> : <Text style={{ fontSize: 96 }}>{p.emoji || '🛍️'}</Text>}
+            <Photo uri={p.image} fallback={<Text style={{ fontSize: 96 }}>{p.emoji || '🛍️'}</Text>} />
           </View>
 
           <Text style={styles.title}>{p.name}</Text>
@@ -146,7 +146,6 @@ const styles = StyleSheet.create({
   crumb: { paddingHorizontal: space.md, paddingVertical: space.sm },
   main: { backgroundColor: colors.surface, padding: space.md },
   imgWrap: { width: '100%', aspectRatio: 1, borderRadius: radius.sm, overflow: 'hidden', backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center', marginBottom: space.md },
-  img: { width: '100%', height: '100%' },
   title: { fontFamily: 'Inter_500Medium', fontSize: 20, lineHeight: 27, color: colors.ink },
   row: { marginTop: 6 },
   tick: { fontFamily: SANS_SEMI, fontSize: 13, color: colors.success },

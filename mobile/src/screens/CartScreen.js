@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from '../api'
+import { useAuth } from '../auth'
 import { forgetRecentOrder, loadRecentOrders, useCart } from '../cart'
 import { CheckoutModal } from '../checkout'
-import { openWhatsapp, StoreHeader, storeStyles } from '../store-ui'
+import AuthScreen from './AuthScreen'
+import { openWhatsapp, Photo, StoreHeader, storeStyles } from '../store-ui'
 import { Button, Price } from '../ui'
 import { colors, radius, space } from '../theme'
 
@@ -15,9 +18,13 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 // every group has its own "Checkout with …" button.
 export default function CartScreen({ navigation, route }) {
   const { groups, setGroups, setQty, clearShop, count } = useCart()
+  const { seller } = useAuth()
   const [closed, setClosed] = useState(() => new Set())
   const [checkout, setCheckout] = useState(null)
   const [pending, setPending] = useState(null)
+  // Checkout needs an account (your orders are saved to it). Signing in from
+  // here remembers which shop you were checking out with and carries on.
+  const [signInFor, setSignInFor] = useState(null)
   const [recent, setRecent] = useState([])
   const [refreshing, setRefreshing] = useState(false)
   const groupsRef = useRef(groups)
@@ -67,12 +74,22 @@ export default function CartScreen({ navigation, route }) {
   const openCheckout = useCallback((slug) => {
     const g = groupsRef.current[slug]
     if (!g) return
+    if (!seller) { setSignInFor(slug); return }
     setCheckout({ slug, shopName: g.shop.name, deliveryFee: g.shop.deliveryFee, lines: Object.values(g.items) })
-  }, [])
+  }, [seller])
 
   useEffect(() => {
     if (pending && groups[pending]) { openCheckout(pending); setPending(null) }
   }, [pending, groups, openCheckout])
+
+  // Signed in (or signed up) from the prompt: go straight on to checkout.
+  useEffect(() => {
+    if (seller && signInFor) {
+      const slug = signInFor
+      setSignInFor(null)
+      openCheckout(slug)
+    }
+  }, [seller, signInFor, openCheckout])
 
   const openProduct = (id) => navigation.navigate('Shops', { screen: 'Product', params: { id } })
   const list = Object.values(groups)
@@ -134,7 +151,7 @@ export default function CartScreen({ navigation, route }) {
               {items.map((i) => (
                 <View key={i.id} style={styles.line}>
                   <Pressable onPress={() => openProduct(i.id)} style={styles.thumb}>
-                    {i.image ? <Image source={{ uri: i.image }} style={styles.fill} /> : <Text style={{ fontSize: 30 }}>{i.emoji || '🛍️'}</Text>}
+                    <Photo uri={i.image} fallback={<Text style={{ fontSize: 30 }}>{i.emoji || '🛍️'}</Text>} />
                   </Pressable>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text numberOfLines={2} style={styles.itemName} onPress={() => openProduct(i.id)}>{i.name}</Text>
@@ -172,7 +189,24 @@ export default function CartScreen({ navigation, route }) {
         onClose={() => { setCheckout(null); loadRecentOrders().then(setRecent) }}
         onPlaced={(slug) => clearShop(slug)}
       />
+
+      <SignInModal visible={Boolean(signInFor)} onClose={() => setSignInFor(null)} />
     </View>
+  )
+}
+
+function SignInModal({ visible, onClose }) {
+  const insets = useSafeAreaInsets()
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <View style={[styles.modalHead, { paddingTop: insets.top + space.md }]}>
+          <Text style={styles.modalTitle}>Sign in to check out</Text>
+          <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close"><Text style={styles.modalClose}>✕</Text></Pressable>
+        </View>
+        <AuthScreen intent="checkout" embedded />
+      </View>
+    </Modal>
   )
 }
 
@@ -184,7 +218,6 @@ const styles = StyleSheet.create({
   groupTitle: { fontFamily: SANS_SEMI, fontSize: 16, color: colors.ink, marginBottom: space.xs },
   line: { flexDirection: 'row', gap: space.md, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.rule },
   thumb: { width: 76, height: 76, borderRadius: radius.xs, backgroundColor: colors.wash, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  fill: { width: '100%', height: '100%' },
   itemName: { fontFamily: SANS, fontSize: 14, lineHeight: 19, color: colors.ink },
   ctl: { flexDirection: 'row', alignItems: 'center', gap: space.lg, marginTop: 2 },
   qty: { width: 112, height: 34, borderRadius: radius.pill, borderWidth: 2, borderColor: colors.amber, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', overflow: 'hidden' },
@@ -204,4 +237,7 @@ const styles = StyleSheet.create({
   recentActs: { flexDirection: 'row', gap: space.sm, marginTop: space.sm, flexWrap: 'wrap' },
   smallBtn: { height: 34, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.rule, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   smallBtnTxt: { fontFamily: SANS_SEMI, fontSize: 13, color: colors.ink },
+  modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.lg, paddingBottom: space.md, backgroundColor: colors.head },
+  modalTitle: { fontFamily: SANS_SEMI, fontSize: 17, color: colors.onHead, flex: 1, marginRight: space.md },
+  modalClose: { fontSize: 18, color: colors.onHead },
 })

@@ -1,4 +1,5 @@
 import { API_BASE_URL } from './config'
+import { devLog } from './devlog'
 
 let authToken = null
 export function setAuthToken(token) { authToken = token }
@@ -55,54 +56,68 @@ export async function api(path, { method = 'GET', body, auth = false } = {}) {
   return data
 }
 
-// Upload a local image (from expo-image-picker) as multipart; returns its public URL.
-// Long windows: photos are the biggest thing we ever send, and campus uplinks are slow.
-export async function uploadPhoto(uri) {
-  const name = (uri.split('/').pop() || `photo-${Date.now()}.jpg`).split('?')[0]
+// ── Photo uploads ───────────────────────────────────────────────────────────
+// Sent with XMLHttpRequest, NOT fetch. Since SDK 58, Expo replaces the global
+// fetch with expo/fetch, which cannot send React Native's { uri, name, type }
+// file parts — it throws "Unsupported FormDataPart implementation" before
+// anything leaves the phone. React Native's own XMLHttpRequest still reads the
+// file natively from its uri, so uploads go through it.
+//
+// One attempt only: like any write, replaying an upload after a timeout could
+// duplicate it. The long window is for slow campus uplinks.
+const UPLOAD_TIMEOUT_MS = 120000
+
+function filePart(uri, fallbackName) {
+  const name = (uri.split('/').pop() || fallbackName).split('?')[0]
   const ext = (/\.(\w+)$/.exec(name)?.[1] || 'jpg').toLowerCase()
-  const type = `image/${ext === 'jpg' ? 'jpeg' : ext}`
+  return { uri, name, type: `image/${ext === 'jpg' ? 'jpeg' : ext}` }
+}
 
-  const form = new FormData()
-  form.append('photo', { uri, name, type })
+function postForm(path, form) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_BASE_URL}${path}`)
+    if (authToken) xhr.setRequestHeader('Authorization', `Bearer ${authToken}`)
+    // Do NOT set Content-Type: XHR adds the multipart boundary itself.
+    xhr.timeout = UPLOAD_TIMEOUT_MS
+    xhr.onload = () => {
+      let data = {}
+      try { data = JSON.parse(xhr.responseText) } catch { /* empty body */ }
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data })
+    }
+    xhr.ontimeout = () => reject(Object.assign(new Error('Upload timed out'), { name: 'AbortError' }))
+    xhr.onerror = () => reject(new Error('Network error'))
+    xhr.send(form)
+  })
+}
 
-  const headers = {}
-  if (authToken) headers.Authorization = `Bearer ${authToken}`
-  // Note: do NOT set Content-Type — fetch adds the multipart boundary itself.
-
-  let res
+async function sendUpload(path, form, what) {
   try {
-    res = await resilientFetch(`${API_BASE_URL}/upload`, { method: 'POST', headers, body: form },
-      { firstMs: 60000, retryMs: 120000 })
-  } catch {
-    throw new Error('Photo upload timed out. Check your connection and try again.')
+    return await postForm(path, form)
+  } catch (e) {
+    devLog('upload-FAILED', `${path} ${e?.name}: ${e?.message}`)
+    throw new Error(e?.name === 'AbortError'
+      ? `${what} upload timed out. Check your connection and try again.`
+      : `Could not send the ${what.toLowerCase()}. Check your connection and try again.`)
   }
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Photo upload failed.')
-  return data.url
+}
+
+// Upload a product photo (from expo-image-picker); returns its public URL.
+export async function uploadPhoto(uri) {
+  const form = new FormData()
+  form.append('photo', filePart(uri, `photo-${Date.now()}.jpg`))
+  const res = await sendUpload('/upload', form, 'Photo')
+  if (!res.ok) throw new Error(res.data.error || 'Photo upload failed.')
+  return res.data.url
 }
 
 // Send an ID card for verification. Unlike a product photo this returns no URL:
 // the document is stored privately and only the operator can ever view it.
 export async function uploadIdDocument(uri, idType) {
-  const name = (uri.split('/').pop() || `id-${Date.now()}.jpg`).split('?')[0]
-  const ext = (/\.(\w+)$/.exec(name)?.[1] || 'jpg').toLowerCase()
-  const type = `image/${ext === 'jpg' ? 'jpeg' : ext}`
-
   const form = new FormData()
   form.append('idType', idType)
-  form.append('document', { uri, name, type })
-
-  const headers = {}
-  if (authToken) headers.Authorization = `Bearer ${authToken}`
-
-  let res
-  try {
-    res = await resilientFetch(`${API_BASE_URL}/me/verification`, { method: 'POST', headers, body: form },
-      { firstMs: 60000, retryMs: 120000 })
-  } catch {
-    throw new Error('Upload timed out. Check your connection and try again.')
-  }
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Could not upload your ID.')
-  return data.status
+  form.append('document', filePart(uri, `id-${Date.now()}.jpg`))
+  const res = await sendUpload('/me/verification', form, 'Photo')
+  if (!res.ok) throw new Error(res.data.error || 'Could not upload your ID.')
+  return res.data.status
 }

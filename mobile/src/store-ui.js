@@ -3,8 +3,10 @@ import { Alert, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleShe
 import { useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from './api'
+import { useAuth } from './auth'
 import { useCart } from './cart'
 import { CATEGORY_KEYS } from './categories'
+import { devLog } from './devlog'
 import { formatDistance } from './geo'
 import { Button, Field, Price } from './ui'
 import { colors, radius, space } from './theme'
@@ -36,6 +38,8 @@ export function StoreHeader({ onBack, query = '', onChangeQuery }) {
   const insets = useSafeAreaInsets()
   const navigation = useNavigation()
   const { count } = useCart()
+  const { seller } = useAuth()
+  const first = (seller?.name || '').trim().split(/\s+/)[0]
   const [text, setText] = useState(query)
   useEffect(() => { setText(query) }, [query])
 
@@ -53,6 +57,9 @@ export function StoreHeader({ onBack, query = '', onChangeQuery }) {
           </Pressable>
         ) : null}
         <Text style={s.logo}>EarnOn<Text style={{ color: colors.amber }}>Campus</Text></Text>
+        <Pressable onPress={() => navigation.navigate('You')} hitSlop={10} style={s.youBtn} accessibilityLabel={seller ? 'Your account' : 'Sign in'}>
+          <Text style={s.youTxt} numberOfLines={1}>{seller ? `Hi, ${first || 'you'}` : 'Sign in'} ›</Text>
+        </Pressable>
         <Pressable onPress={() => navigation.navigate('Cart')} hitSlop={10} style={s.cartBtn} accessibilityLabel={`Cart, ${count} items`}>
           <Text style={s.cartIcon}>🛒</Text>
           <Text style={s.cartCount}>{count}</Text>
@@ -120,6 +127,28 @@ export function CartControl({ item, shop }) {
   )
 }
 
+// ── Photo ───────────────────────────────────────────────────────────────────
+// A photo that fills its parent box (give the parent a size, or aspectRatio +
+// width). Absolutely positioned so it never depends on percentage sizes, and
+// if the photo can't load it shows `fallback` (an emoji or initial) instead of
+// an empty square. In development the reason is printed in the Metro log.
+export function Photo({ uri, fallback = null }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [uri])
+  if (!uri || failed) return fallback
+  return (
+    <Image
+      source={{ uri }}
+      style={StyleSheet.absoluteFill}
+      resizeMode="cover"
+      onError={(e) => {
+        devLog('photo-FAILED', `${uri} ${e?.nativeEvent?.error || 'unknown error'}`)
+        setFailed(true)
+      }}
+    />
+  )
+}
+
 // ── Product card ────────────────────────────────────────────────────────────
 export const ProductCard = memo(function ProductCard({ item, shop, width, distance, hideShop, onOpen, onOpenShop }) {
   const isService = item.type === 'service'
@@ -127,7 +156,7 @@ export const ProductCard = memo(function ProductCard({ item, shop, width, distan
     <View style={[s.card, { width }]}>
       <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={item.name}>
         <View style={s.imgWrap}>
-          {item.image ? <Image source={{ uri: item.image }} style={s.img} /> : <Text style={s.emoji}>{item.emoji || '🛍️'}</Text>}
+          <Photo uri={item.image} fallback={<Text style={s.emoji}>{item.emoji || '🛍️'}</Text>} />
         </View>
       </Pressable>
       <View style={s.body}>
@@ -233,6 +262,8 @@ const s = StyleSheet.create({
   back: { paddingRight: space.md, marginLeft: -2 },
   backTxt: { color: colors.onHead, fontSize: 32, lineHeight: 34, fontFamily: SANS },
   logo: { flex: 1, fontFamily: SERIF, fontSize: 21, color: colors.onHead, letterSpacing: -0.2 },
+  youBtn: { maxWidth: 130, paddingLeft: space.sm },
+  youTxt: { fontFamily: SANS_MED, fontSize: 14, color: colors.onHead },
   cartBtn: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.md },
   cartIcon: { fontSize: 24 },
   cartCount: { fontFamily: SANS_SEMI, fontSize: 16, color: colors.amber, marginLeft: 2, minWidth: 14 },
@@ -249,8 +280,7 @@ const s = StyleSheet.create({
   stripTxt: { fontFamily: SANS, fontSize: 12, color: '#EDE7E1' },
 
   card: { backgroundColor: colors.surface, borderRadius: radius.xs, overflow: 'hidden' },
-  imgWrap: { aspectRatio: 1, backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center' },
-  img: { width: '100%', height: '100%' },
+  imgWrap: { width: '100%', aspectRatio: 1, backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   emoji: { fontSize: 48 },
   body: { padding: 10, flex: 1, gap: 3 },
   title: { fontFamily: SANS, fontSize: 14, lineHeight: 19, color: colors.ink },

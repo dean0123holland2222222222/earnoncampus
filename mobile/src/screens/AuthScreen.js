@@ -6,12 +6,32 @@ import { useAuth } from '../auth'
 import { Button, Field, Text } from '../ui'
 import { colors, space } from '../theme'
 
+// One account for buying and selling. The same screen signs people in from the
+// Sell tab, from checkout and from the You tab; only the wording changes.
+//   intent:   'sell' | 'checkout' | 'account'
+//   embedded: drawn under another header (a modal or the You tab), so no
+//             status-bar padding of its own
 // modes: login | register | forgot | reset
-export default function AuthScreen() {
+const COPY = {
+  sell: {
+    register: ['Start selling.', 'Create your free account, then set up your shop in a minute. Customers order and pay you with EcoCash.'],
+    login: ['Welcome back.', 'Log in to manage your shop.'],
+  },
+  checkout: {
+    register: ['Almost there.', 'Create a free account to place your order. Your orders are saved, so you can always find them again.'],
+    login: ['Welcome back.', 'Log in to place your order.'],
+  },
+  account: {
+    register: ['Your account.', 'Sign up to keep track of everything you order on campus.'],
+    login: ['Welcome back.', 'Log in to see your orders.'],
+  },
+}
+
+export default function AuthScreen({ intent = 'sell', embedded = false }) {
   const insets = useSafeAreaInsets()
   const { login, register, forgotPassword, resetPassword } = useAuth()
-  const [mode, setMode] = useState('register')
-  const [form, setForm] = useState({ businessName: '', email: '', password: '', code: '', newPassword: '' })
+  const [mode, setMode] = useState(intent === 'account' ? 'login' : 'register')
+  const [form, setForm] = useState({ name: '', email: '', password: '', code: '', newPassword: '' })
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -31,7 +51,7 @@ export default function AuthScreen() {
   }, [needsHelp, operatorWhatsapp])
 
   const askForCode = () => {
-    const msg = `Hi, I can't get the password reset email for my EarnOnCampus shop.${form.email.trim() ? `\nMy account email: ${form.email.trim()}` : ''}`
+    const msg = `Hi, I can't get the password reset email for my EarnOnCampus account.${form.email.trim() ? `\nMy account email: ${form.email.trim()}` : ''}`
     Linking.openURL(`https://wa.me/${operatorWhatsapp}?text=${encodeURIComponent(msg)}`)
       .catch(() => Alert.alert('WhatsApp not available', `Message +${operatorWhatsapp} on WhatsApp for a reset code.`))
   }
@@ -39,7 +59,7 @@ export default function AuthScreen() {
   const submit = async () => {
     setError(null); setNotice(null); setLoading(true)
     try {
-      if (mode === 'register') await register(form.businessName.trim(), form.email.trim(), form.password)
+      if (mode === 'register') await register(form.name.trim(), form.email.trim(), form.password)
       else if (mode === 'login') await login(form.email.trim(), form.password)
       else if (mode === 'forgot') {
         await forgotPassword(form.email.trim())
@@ -54,31 +74,26 @@ export default function AuthScreen() {
     }
   }
 
-  const titles = {
-    register: 'Start selling.',
-    login: 'Welcome back.',
-    forgot: 'Reset your password.',
-    reset: 'Enter your code.',
-  }
-  const subtitles = {
-    register: 'Create your shop in a minute. Customers order and pay you with EcoCash.',
-    login: 'Log in to manage your shop.',
-    forgot: 'Enter your email and we’ll send you a 6-digit reset code.',
-    reset: 'Check your email for the code, then choose a new password.',
-  }
-  const cta = { register: 'Create my shop', login: 'Log in', forgot: 'Send code', reset: 'Reset password' }
+  const copy = COPY[intent] || COPY.sell
+  const [title, subtitle] = {
+    register: copy.register,
+    login: copy.login,
+    forgot: ['Reset your password.', 'Enter your email and we’ll send you a 6-digit reset code.'],
+    reset: ['Enter your code.', 'Check your email for the code, then choose a new password.'],
+  }[mode]
+  const cta = { register: 'Create account', login: 'Log in', forgot: 'Send code', reset: 'Reset password' }
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={[styles.wrap, { paddingTop: insets.top + space.xxl }]} keyboardShouldPersistTaps="handled">
-        <Text variant="label" style={{ color: colors.muted }}>EarnOnCampus</Text>
-        <Text variant="title" style={{ marginTop: space.sm }}>{titles[mode]}</Text>
-        <Text variant="body" style={{ marginTop: space.sm }}>{subtitles[mode]}</Text>
+      <ScrollView contentContainerStyle={[styles.wrap, { paddingTop: embedded ? space.xl : insets.top + space.xxl }]} keyboardShouldPersistTaps="handled">
+        {embedded ? null : <Text variant="label" style={{ color: colors.muted }}>EarnOnCampus</Text>}
+        <Text variant="title" style={{ marginTop: embedded ? 0 : space.sm }}>{title}</Text>
+        <Text variant="body" style={{ marginTop: space.sm }}>{subtitle}</Text>
 
         <View style={{ height: space.xxl }} />
 
         {mode === 'register' && (
-          <Field label="Business name" value={form.businessName} onChangeText={set('businessName')} placeholder="e.g. Tariro's Snacks" />
+          <Field label="Your name" value={form.name} onChangeText={set('name')} placeholder="e.g. Tariro Moyo" autoCapitalize="words" maxLength={80} />
         )}
         {(mode === 'register' || mode === 'login' || mode === 'forgot') && (
           <Field label="Email" value={form.email} onChangeText={set('email')} placeholder="you@email.com" autoCapitalize="none" keyboardType="email-address" />
@@ -108,12 +123,15 @@ export default function AuthScreen() {
         {(mode === 'forgot' || mode === 'reset') && <Link onPress={() => go('login')}>← Back to log in</Link>}
         {(mode === 'register' || mode === 'login') && (
           <Link onPress={() => go(mode === 'register' ? 'login' : 'register')}>
-            {mode === 'register' ? 'Already have a shop? Log in' : 'New here? Create a shop'}
+            {mode === 'register' ? 'Already have an account? Log in' : 'New here? Create an account'}
           </Link>
         )}
 
-        {mode === 'register' && (
-          <Text variant="caption" center style={{ marginTop: space.xl }}>Free for your first 14 days — no card needed.</Text>
+        {mode === 'register' && intent === 'sell' && (
+          <Text variant="caption" center style={{ marginTop: space.xl }}>Selling is free for your first 14 days — no card needed.</Text>
+        )}
+        {mode === 'register' && intent !== 'sell' && (
+          <Text variant="caption" center style={{ marginTop: space.xl }}>One account for buying and, if you like, selling too.</Text>
         )}
       </ScrollView>
     </KeyboardAvoidingView>

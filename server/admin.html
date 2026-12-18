@@ -181,12 +181,13 @@ const STATUS = {
 };
 
 async function renderSellers() {
-  const { sellers, collected30d, price: p } = await api('/api/admin/sellers');
+  const { sellers, collected30d, price: p, buyerAccounts } = await api('/api/admin/sellers');
   if (p) price = p;
   sellersCache = sellers;
   const active = sellers.filter(s=>s.live).length;
   const summary = '<div class="summary"><div class="tile"><div class="n">'+sellers.length+'</div><div class="l">Sellers</div></div>'
     + '<div class="tile"><div class="n">'+active+'</div><div class="l">Live now</div></div>'
+    + '<div class="tile"><div class="n">'+(Number(buyerAccounts)||0)+'</div><div class="l">Buyer accounts</div></div>'
     + '<div class="tile"><div class="n">'+money(collected30d)+'</div><div class="l">Collected (30 days)</div></div></div>';
   app().innerHTML = chrome(summary + '<input id="q" placeholder="Search shops or email…" value="'+esc(query)+'" /><div style="height:12px"></div><div id="list"></div>');
   wire();

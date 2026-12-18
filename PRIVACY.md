@@ -1,6 +1,6 @@
 # EarnOnCampus — Privacy Policy
 
-_Last updated: October 2026_
+_Last updated: December 2026_
 
 EarnOnCampus ("we", "the app") is a marketplace that connects student sellers and
 buyers on campus in Zimbabwe. This policy explains what information we collect and
@@ -8,8 +8,12 @@ how we use it. We keep this short and honest.
 
 ## Information we collect
 
+**Your account (needed to order in the app, or to open a shop):**
+- Your name, email address and password (the password is stored only as a secure hash).
+- The phone number you give at checkout, so your next order is filled in for you.
+- Your order history: the orders you place in the app are saved to your account, so you can see them under **You → Your orders**.
+
 **Sellers (people who create a shop):**
-- Email address and password (the password is stored only as a secure hash).
 - Shop details you enter: business name, tagline, WhatsApp number, EcoCash number
   and account name, location/area, hours, category, delivery fee.
 - Your shop's GPS coordinates **only if you tap "Pin my location"**, so buyers can find you nearby.
@@ -19,6 +23,7 @@ how we use it. We keep this short and honest.
   "Identity verification" below for exactly how this is handled.
 
 **Buyers (people who order):**
+- In the app you need an account to place an order (see above). Ordering from a shop's web page does not need an account.
 - Your approximate location **only if you allow it**, used to sort shops by distance to you. We do not store your location on our servers.
 - At checkout: the name, phone number, **delivery address** and any note you enter.
   These are stored with your order and sent to the seller over WhatsApp so they can fulfil it.
@@ -95,14 +100,15 @@ We **do not sell your personal data** to anyone.
 
 ## Deleting your account and data
 
-You can delete your account at any time from **Sell → Settings → Delete my account**
-inside the app. You can also request deletion at
+You can delete your account at any time inside the app, from **You → Delete my account**
+(or, if you have a shop, **Sell → Settings → Delete my account**). You can also request deletion at
 <https://earnoncampus.onrender.com/legal/delete-account.html>
 or by emailing **deanmahori@gmail.com**.
 
-Deletion permanently removes your account, your shop, your listings and your
-photos. Records of past orders are kept for business records, but the customer's
-name, phone number and address are erased from them.
+Deletion permanently removes your account, your order history, and (if you have one)
+your shop, your listings and your photos. Sellers keep a record of past sales for
+their business records, but your name, phone number and address are erased from
+the orders you placed, and from the orders your shop received.
 
 ## Data retention
 
