@@ -13,7 +13,7 @@ import { CampusPicker, campusName, deliveryLabel, DELIVERY_OPTIONS, FEE_METHODS,
 import { Button, Field, Card } from '../ui'
 import { colors, radius, space } from '../theme'
 import { CATEGORIES, CATEGORY_KEYS } from '../categories'
-import { PRIVACY_URL, shopLink } from '../config'
+import { photoUrl, PRIVACY_URL, shopLink } from '../config'
 
 const money = (n) => `$${Number(n).toFixed(2)}`
 const TABS = ['Products', 'Orders', 'Settings', 'Plan']
@@ -202,7 +202,7 @@ function ProductsPanel({ onGoSettings }) {
         renderItem={({ item }) => (
           <Card style={{ marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
             {item.image
-              ? <Image source={{ uri: item.image }} style={styles.thumbImg} />
+              ? <Image source={{ uri: photoUrl(item.image) }} style={styles.thumbImg} />
               : <Text style={{ fontSize: 26, marginRight: 12 }}>{item.emoji || '🛍️'}</Text>}
             <View style={{ flex: 1 }}>
               <Text style={styles.itemName}>{item.name}</Text>
@@ -344,7 +344,7 @@ function ProductModal({ product, defaults, onClose, onSaved }) {
 
           <Pressable onPress={pickPhoto} style={styles.photoBox}>
             {form.image ? (
-              <Image source={{ uri: form.image }} style={styles.photo} />
+              <Image source={{ uri: photoUrl(form.image) }} style={styles.photo} />
             ) : (
               <View style={styles.photoEmpty}>
                 <Text style={{ fontSize: 30 }}>📷</Text>

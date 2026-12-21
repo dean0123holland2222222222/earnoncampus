@@ -7,6 +7,7 @@ import { useAuth } from './auth'
 import { useCart } from './cart'
 import { CATEGORY_KEYS, tintOf } from './categories'
 import { devLog } from './devlog'
+import { photoUrl } from './config'
 import { formatDistance } from './geo'
 import { Appear, Bump, PressScale, Pulse, useBump, useFly, useFlyTarget } from './motion'
 import { Button, Field, Price } from './ui'
@@ -182,7 +183,7 @@ export function Photo({ uri, fallback = null }) {
   if (!uri || failed) return fallback
   return (
     <Image
-      source={{ uri }}
+      source={{ uri: photoUrl(uri) }}
       style={StyleSheet.absoluteFill}
       resizeMode="cover"
       onError={(e) => {

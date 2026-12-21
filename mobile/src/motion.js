@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AccessibilityInfo, Animated, Easing, Image, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { colors, motion } from './theme'
+import { photoUrl } from './config'
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Motion. A few small pieces, used the same way everywhere:
@@ -181,7 +182,7 @@ function Flight({ flight: f, onDone }) {
   const opacity = t.interpolate({ inputRange: [0, 0.1, 0.85, 1], outputRange: [0, 1, 1, 0.2] })
   return (
     <Animated.View style={[styles.tile, { opacity, transform: [{ translateX }, { translateY }, { scale }] }]}>
-      {f.image ? <Image source={{ uri: f.image }} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} /> : <Text style={{ fontSize: 38 }}>{f.emoji || '🛍️'}</Text>}
+      {f.image ? <Image source={{ uri: photoUrl(f.image) }} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} /> : <Text style={{ fontSize: 38 }}>{f.emoji || '🛍️'}</Text>}
     </Animated.View>
   )
 }
