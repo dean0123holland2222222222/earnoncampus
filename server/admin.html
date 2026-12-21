@@ -143,6 +143,20 @@ async function renderVerifications() {
   });
 }
 
+// A reported chat: who reported whom, and the last messages (there's nothing
+// else to judge a chat by).
+function chatBlock(r) {
+  const buyer = esc(r.buyerName || 'Buyer');
+  const who = r.reportedBy === 'seller'
+    ? 'Chat · '+esc(r.shop)+' reported buyer '+buyer+(r.buyerEmail ? ' ('+esc(r.buyerEmail)+')' : '')
+    : 'Chat · buyer '+buyer+' reported this shop';
+  const lines = (r.transcript || []).map(m => '<div class="meta" style="white-space:pre-wrap"><b>'
+    + (m.from === 'seller' ? esc(r.shop) : buyer)+':</b> '+esc(m.text)+'</div>').join('');
+  return '<div class="meta">'+who+'</div>'
+    + (r.transcriptDeleted ? '<div class="meta">(The messages were deleted with the account.)</div>'
+      : lines ? '<details><summary class="meta">Last '+r.transcript.length+' messages</summary>'+lines+'</details>' : '');
+}
+
 // What buyers have flagged. Each report links to the shop it's about so you can
 // remove one listing or suspend the seller from the Sellers tab.
 async function renderReports() {
@@ -153,15 +167,25 @@ async function renderReports() {
     const badge = r.status==='open' ? '<span class="badge off">OPEN</span>' : '<span class="badge on">RESOLVED</span>';
     const resolve = r.status==='open' ? '<button class="btn green" data-r="'+esc(r.id)+'">Mark resolved</button>' : '';
     const removeItem = r.productId ? '<button class="btn red" data-p="'+esc(r.productId)+'">Remove listing</button>' : '';
+    // A shop reporting a buyer: the buyer has no row in the Sellers tab, so
+    // offer the suspension here (it stops them sending any messages).
+    const suspendBuyer = r.kind === 'chat' && r.reportedBy === 'seller' && r.buyerEmail && r.status === 'open'
+      ? '<button class="btn red" data-sb="'+esc(r.buyerEmail)+'">Suspend buyer</button>' : '';
     return '<div class="card"><div class="row"><div><div class="name">'+esc(r.shop)+' · '+esc(r.reason)+'</div>'
+      + (r.kind === 'chat' ? chatBlock(r) : '')
       + (r.detail ? '<div class="meta">'+esc(r.detail)+'</div>' : '')
       + '<div class="meta">'+esc(when(r.createdAt))+'</div></div>'+badge+'</div>'
-      + '<div class="actions">'+resolve+removeItem+'</div></div>';
+      + '<div class="actions">'+resolve+removeItem+suspendBuyer+'</div></div>';
   }).join('') : '<div class="empty">No reports. 🎉</div>';
   app().innerHTML = chrome(summary + list);
   wire();
   document.querySelectorAll('button[data-r]').forEach(b => b.onclick = async () => {
     try { await api('/api/admin/reports/'+b.dataset.r+'/resolve', { method:'POST', body:'{}' }); renderReports(); }
+    catch (e) { alert(e.message); }
+  });
+  document.querySelectorAll('button[data-sb]').forEach(b => b.onclick = async () => {
+    if (!confirm('Suspend '+b.dataset.sb+'? They will not be able to send messages.')) return;
+    try { await api('/api/admin/suspend', { method:'POST', body: JSON.stringify({ email: b.dataset.sb }) }); alert('Suspended.'); }
     catch (e) { alert(e.message); }
   });
   document.querySelectorAll('button[data-p]').forEach(b => b.onclick = async () => {

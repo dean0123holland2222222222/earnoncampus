@@ -4,9 +4,12 @@ import * as ImagePicker from 'expo-image-picker'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import * as Location from 'expo-location'
 import PagerView from 'react-native-pager-view'
+import { useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, uploadPhoto, uploadIdDocument } from '../api'
 import { useAuth } from '../auth'
+import { useInbox } from '../inbox'
+import { CampusPicker, campusName, deliveryLabel, DELIVERY_OPTIONS, FEE_METHODS, useCampuses } from '../campuses'
 import { Button, Field, Card } from '../ui'
 import { colors, radius, space } from '../theme'
 import { CATEGORIES, CATEGORY_KEYS } from '../categories'
@@ -17,6 +20,8 @@ const TABS = ['Products', 'Orders', 'Settings', 'Plan']
 
 export default function Dashboard() {
   const { seller, logout } = useAuth()
+  const { unread } = useInbox()
+  const navigation = useNavigation()
   const insets = useSafeAreaInsets()
   const [index, setIndex] = useState(0)
   const [orderBadge, setOrderBadge] = useState(0)
@@ -78,6 +83,9 @@ export default function Dashboard() {
           <Text style={styles.shopName}>{seller.businessName}</Text>
           <Text style={styles.shopLink} onPress={shareShop}>{link.replace(/^https?:\/\//, '')}</Text>
         </View>
+        <Pressable onPress={() => navigation.navigate('Inbox')} hitSlop={8} style={{ marginRight: 16 }} accessibilityLabel={`Messages, ${unread} unread`}>
+          <Text style={[styles.logout, unread > 0 && { color: colors.accent }]}>Messages{unread ? ` · ${unread}` : ''}</Text>
+        </Pressable>
         <Pressable onPress={logout}><Text style={styles.logout}>Log out</Text></Pressable>
       </View>
 
@@ -199,6 +207,9 @@ function ProductsPanel({ onGoSettings }) {
             <View style={{ flex: 1 }}>
               <Text style={styles.itemName}>{item.name}</Text>
               <Text style={styles.muted}>{money(item.price)} · {item.category}{item.available === false ? ' · hidden' : ''}</Text>
+              {item.campuses?.length
+                ? <Text style={styles.muted} numberOfLines={1}>📍 {item.campuses.join(', ')}</Text>
+                : <Text style={[styles.muted, { color: colors.danger }]} onPress={() => setEditing(item)}>Add the campus and delivery ›</Text>}
             </View>
             <Pressable onPress={() => setEditing(item)}><Text style={styles.link}>Edit</Text></Pressable>
             <Pressable onPress={() => del(item)} style={{ marginLeft: 16 }}><Text style={[styles.link, { color: colors.danger }]}>Delete</Text></Pressable>
@@ -208,15 +219,28 @@ function ProductsPanel({ onGoSettings }) {
       <View style={styles.fabWrap}>
         <Button title="+ Add product" onPress={() => setEditing({})} />
       </View>
-      <ProductModal product={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
+      <ProductModal product={editing} defaults={newestWhereAndHow(products)} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
     </>
   )
 }
 
-function ProductModal({ product, onClose, onSaved }) {
+// Most sellers list everything at the same campus with the same delivery, so
+// a new listing starts with what their newest one has.
+function newestWhereAndHow(products) {
+  const newest = [...products].reverse()
+  return {
+    campuses: newest.find((p) => p.campuses?.length)?.campuses || [],
+    delivery: newest.find((p) => p.type !== 'service' && p.delivery?.length)?.delivery || [],
+  }
+}
+
+function ProductModal({ product, defaults, onClose, onSaved }) {
   const insets = useSafeAreaInsets()
+  const { seller } = useAuth()
+  const campusList = useCampuses()
   const isNew = product && !product.id
-  const [form, setForm] = useState({ name: '', description: '', price: '', category: 'General', emoji: '🛍️', image: null, type: 'product' })
+  const [form, setForm] = useState({ name: '', description: '', price: '', category: 'General', emoji: '🛍️', image: null, type: 'product', campuses: [], delivery: [] })
+  const [picking, setPicking] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
@@ -241,8 +265,20 @@ function ProductModal({ product, onClose, onSaved }) {
       price: product.price != null ? String(product.price) : '',
       category: product.category || 'General', emoji: product.emoji || '🛍️',
       image: product.image || null, type: product.type || 'product',
+      campuses: product.campuses?.length ? product.campuses : isNew ? defaults?.campuses || [] : [],
+      delivery: product.delivery?.length ? product.delivery : isNew ? defaults?.delivery || [] : [],
     })
-  }, [product])
+  }, [product]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Products and services have different delivery options: switching keeps
+  // only the ones that still apply.
+  const setType = (type) => setForm((f) => ({
+    ...f, type, delivery: f.delivery.filter((k) => DELIVERY_OPTIONS[type].some((o) => o.key === k)),
+  }))
+  const toggleDelivery = (key) => setForm((f) => ({
+    ...f, delivery: f.delivery.includes(key) ? f.delivery.filter((k) => k !== key) : [...f.delivery, key],
+  }))
+  const fee = Number(seller?.deliveryFee) || 0
 
   const pickPhoto = async () => {
     setError(null)
@@ -273,6 +309,8 @@ function ProductModal({ product, onClose, onSaved }) {
   const save = async () => {
     setError(null)
     if (!form.name.trim() || form.price === '') { setError('Name and price are required.'); return }
+    if (!form.campuses.length) { setError('Choose the campus where buyers can get this.'); return }
+    if (!form.delivery.length) { setError(isService ? 'Choose how you provide this service.' : 'Choose how buyers get this: pick-up or delivery.'); return }
     setSaving(true)
     try {
       const body = { ...form, price: Number(form.price) }
@@ -291,10 +329,10 @@ function ProductModal({ product, onClose, onSaved }) {
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 48 }}>
           <View style={styles.segment}>
-            <Pressable onPress={() => setForm({ ...form, type: 'product' })} style={[styles.segBtn, !isService && styles.segBtnActive]}>
+            <Pressable onPress={() => setType('product')} style={[styles.segBtn, !isService && styles.segBtnActive]}>
               <Text style={[styles.segTxt, !isService && styles.segTxtActive]}>📦 Product</Text>
             </Pressable>
-            <Pressable onPress={() => setForm({ ...form, type: 'service' })} style={[styles.segBtn, isService && styles.segBtnActive]}>
+            <Pressable onPress={() => setType('service')} style={[styles.segBtn, isService && styles.segBtnActive]}>
               <Text style={[styles.segTxt, isService && styles.segTxtActive]}>🧰 Service</Text>
             </Pressable>
           </View>
@@ -324,6 +362,40 @@ function ProductModal({ product, onClose, onSaved }) {
             <Text style={styles.aiBtnTxt}>{aiBusy ? 'Writing…' : 'Write description with AI'}</Text>
           </Pressable>
           <Field label={isService ? 'Price from (USD)' : 'Price (USD)'} value={form.price} onChangeText={(v) => setForm({ ...form, price: v.replace(/[^0-9.]/g, '') })} placeholder="3.50" keyboardType="decimal-pad" />
+
+          <Text style={styles.fieldLabel}>{isService ? 'Which campus?' : 'Which campus can it be found at?'}</Text>
+          <View style={styles.catWrap}>
+            {form.campuses.map((k) => (
+              <Pressable key={k} onPress={() => setForm((f) => ({ ...f, campuses: f.campuses.filter((x) => x !== k) }))} style={[styles.catChip, styles.catChipActive]} accessibilityLabel={`Remove ${k}`}>
+                <Text style={[styles.catChipTxt, styles.catChipTxtActive]}>{k}  ✕</Text>
+              </Pressable>
+            ))}
+            <Pressable onPress={() => setPicking(true)} style={[styles.catChip, styles.addChip]}>
+              <Text style={[styles.catChipTxt, { color: colors.accent }]}>{form.campuses.length ? '+ Another campus' : '+ Choose campus'}</Text>
+            </Pressable>
+          </View>
+          {form.campuses.length ? (
+            <Text style={[styles.segHint, { marginTop: -6 }]}>{form.campuses.map((k) => campusName(k, campusList)).join(' · ')}</Text>
+          ) : null}
+
+          <Text style={styles.fieldLabel}>{isService ? 'How do you provide it?' : 'How do buyers get it?'}</Text>
+          <Text style={[styles.segHint, { marginBottom: space.sm }]}>Tick every way that works for you. Buyers choose one at checkout.</Text>
+          {DELIVERY_OPTIONS[form.type].map((o) => {
+            const on = form.delivery.includes(o.key)
+            return (
+              <Pressable key={o.key} onPress={() => toggleDelivery(o.key)} style={[styles.optRow, on && styles.optRowOn]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+                <View style={[styles.optBox, on && styles.optBoxOn]}>{on ? <Text style={styles.optTick}>✓</Text> : null}</View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.optLabel}>{o.label}</Text>
+                  <Text style={styles.optHint}>
+                    {o.hint}{FEE_METHODS.includes(o.key) ? ` · your delivery fee: ${fee ? money(fee) : 'free'} (Settings)` : ''}
+                  </Text>
+                </View>
+              </Pressable>
+            )
+          })}
+          <View style={{ height: space.lg }} />
+
           <Field label="Description" value={form.description} onChangeText={(v) => setForm({ ...form, description: v })} placeholder="Juicy beef with chips" />
           <Field label="Category" value={form.category} onChangeText={(v) => setForm({ ...form, category: v })} placeholder="Mains" />
           <Field label="Emoji" value={form.emoji} onChangeText={(v) => setForm({ ...form, emoji: v })} placeholder="🍔" />
@@ -331,12 +403,21 @@ function ProductModal({ product, onClose, onSaved }) {
           <Button title={isNew ? 'Add product' : 'Save changes'} loading={saving} onPress={save} style={{ marginTop: 8 }} />
         </ScrollView>
       </View>
+      <CampusPicker
+        visible={picking}
+        multi
+        allowOther
+        selected={form.campuses}
+        onChange={(campuses) => setForm((f) => ({ ...f, campuses }))}
+        onClose={() => setPicking(false)}
+      />
     </Modal>
   )
 }
 
 // ── Orders ────────────────────────────────────────────────────────────────
 function OrdersPanel() {
+  const navigation = useNavigation()
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -383,18 +464,39 @@ function OrdersPanel() {
         : <Text style={styles.muted}>No orders yet. Share your shop to get your first sale!</Text>}
       renderItem={({ item }) => {
         const paid = item.status === 'paid'
+        const claim = !paid && item.buyerPaid // the buyer tapped "I've paid"
         return (
           <Card style={{ marginBottom: 10 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
               <Text style={styles.itemName}>{item.customer?.name || 'Customer'}</Text>
-              <Text style={[styles.badge, paid ? styles.badgePaid : styles.badgePending]}>{paid ? 'PAID' : 'PENDING'}</Text>
+              <Text style={[styles.badge, paid ? styles.badgePaid : claim ? styles.badgeClaim : styles.badgePending]}>{paid ? 'PAID' : claim ? 'BUYER SAYS PAID' : 'NOT PAID'}</Text>
             </View>
             <Text style={styles.muted}>{item.items?.map((i) => `${i.qty}× ${i.name}`).join(', ')}</Text>
             {item.customer?.phone ? <Text style={styles.muted}>📞 {item.customer.phone}</Text> : null}
+            {item.fulfilment || item.customer?.address ? (
+              <Text style={styles.muted}>
+                {item.fulfilment === 'pickup' ? '🙋 ' : '🚚 '}
+                {[item.fulfilment ? deliveryLabel(item.fulfilment) : null, item.customer?.address || null].filter(Boolean).join(' · ')}
+              </Text>
+            ) : null}
+            {item.buyerId ? (
+              // Ordered in the app, so the buyer has an account to message.
+              <Pressable onPress={() => navigation.navigate('Chat', { orderId: item.id, orderRef: item.reference, title: item.customer?.name })} hitSlop={6} style={{ paddingTop: 6 }}>
+                <Text style={styles.link}>Message {item.customer?.name ? item.customer.name.split(' ')[0] : 'buyer'} in the app ›</Text>
+              </Pressable>
+            ) : null}
+            {claim ? (
+              <View style={styles.claim}>
+                <Text style={styles.claimTxt}>
+                  Check your own EcoCash for {money(item.total)} before you hand anything over.
+                  {item.buyerPaid.code ? ` Their EcoCash code: ${item.buyerPaid.code}` : ' They didn’t add an EcoCash code.'}
+                </Text>
+              </View>
+            ) : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
               <Text style={styles.itemName}>{money(item.total)}</Text>
               <Pressable onPress={() => setStatus(item.id, paid ? 'pending' : 'paid')}>
-                <Text style={styles.link}>{paid ? 'Mark unpaid' : 'Mark paid ✓'}</Text>
+                <Text style={styles.link}>{paid ? 'Mark unpaid' : claim ? 'It arrived, mark paid ✓' : 'Mark paid ✓'}</Text>
               </Pressable>
             </View>
           </Card>
@@ -454,7 +556,7 @@ function SettingsPanel() {
       <Field label="Business name" value={form.businessName} onChangeText={(v) => setForm({ ...form, businessName: v })} />
       <Field label="Tagline" value={form.tagline} onChangeText={(v) => setForm({ ...form, tagline: v })} placeholder="Best burgers on campus" />
       <Field label="WhatsApp number (with country code)" value={form.whatsapp} onChangeText={(v) => setForm({ ...form, whatsapp: v })} placeholder="263771234567" keyboardType="phone-pad" />
-      <Field label="Location (area name)" value={form.location} onChangeText={(v) => setForm({ ...form, location: v })} placeholder="UZ Campus" />
+      <Field label="Where to find you" value={form.location} onChangeText={(v) => setForm({ ...form, location: v })} placeholder="e.g. Hostel 3, or Chinhoyi town centre" />
       <Pressable onPress={useMyLocation} style={styles.locBtn}>
         <Text style={styles.locBtnTxt}>
           {locating ? 'Getting location…' : form.lat != null ? '📍 Location pinned — tap to update' : '📍 Pin my location (so buyers find me nearby)'}
@@ -475,6 +577,7 @@ function SettingsPanel() {
       </View>
 
       <Field label="Delivery fee (USD)" value={form.deliveryFee} onChangeText={(v) => setForm({ ...form, deliveryFee: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" />
+      <Text style={[styles.segHint, { marginTop: -8 }]}>Charged only when a buyer chooses delivery (on or off campus). Pick-up is free; courier costs are agreed with the buyer. Which campus each item is at is set on the item.</Text>
 
       <Text style={[styles.section, { marginTop: 16 }]}>Get paid (EcoCash)</Text>
       <Text style={styles.help}>Buyers send money straight to your EcoCash number. Money never touches EarnOnCampus — it goes directly to you.</Text>
@@ -781,6 +884,14 @@ const styles = StyleSheet.create({
   catChipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
   catChipTxt: { fontFamily: SANS_MED, color: colors.inkSoft, fontSize: 13 },
   catChipTxtActive: { color: colors.onInk },
+  addChip: { borderStyle: 'dashed', borderColor: colors.accent, borderWidth: 1 },
+  optRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 10, paddingHorizontal: space.md, borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline, backgroundColor: colors.surface, marginBottom: space.sm },
+  optRowOn: { borderColor: colors.ink, borderWidth: 1 },
+  optBox: { width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
+  optBoxOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  optTick: { color: colors.onInk, fontSize: 13, fontFamily: SANS_SEMI, lineHeight: 15 },
+  optLabel: { fontFamily: SANS_MED, color: colors.ink, fontSize: 15 },
+  optHint: { fontFamily: SANS, color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 1 },
   fabWrap: { position: 'absolute', left: space.xl, right: space.xl, bottom: space.xl },
   modal: { flex: 1, backgroundColor: colors.bg },
   modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.xl, paddingVertical: space.lg, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hairline },
@@ -807,6 +918,9 @@ const styles = StyleSheet.create({
   badge: { ...LABEL, fontSize: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
   badgePaid: { backgroundColor: '#DCFCE7', color: colors.success },
   badgePending: { backgroundColor: '#FEF3C7', color: '#B45309' },
+  badgeClaim: { backgroundColor: '#E4E9FB', color: '#2F4699' },
+  claim: { backgroundColor: '#F1F4FD', borderRadius: radius.sm, padding: space.md, marginTop: 8 },
+  claimTxt: { fontFamily: SANS, fontSize: 14, lineHeight: 20, color: colors.ink },
   stepRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 9 },
   stepMark: { fontFamily: SANS_SEMI, color: colors.muted, fontSize: 15, width: 24 },
   stepTxt: { fontFamily: SANS, color: colors.ink, fontSize: 14, flex: 1, lineHeight: 20 },

@@ -45,7 +45,7 @@ export function AuthProvider({ children }) {
   }
 
   // One account for buying and selling: sign up with your own name; a shop is
-  // a separate step (createShop) from the Sell tab.
+  // a separate step (createShop) on the "Start selling" page.
   async function register(name, email, password) {
     const { token, seller } = await api('/auth/register', { method: 'POST', body: { name, email, password } })
     await persist(token, seller)

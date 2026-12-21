@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 // happens one shop at a time — but buyers can still fill the cart from the
 // product grid without opening each shop first.
 //
-// Shape: { [slug]: { shop: { slug, name, deliveryFee }, items: { [id]: { id, name, price, image, emoji, qty } } } }
+// Shape: { [slug]: { shop: { slug, name, deliveryFee }, items: { [id]: { id, name, price, image, emoji, delivery, qty } } } }
 const KEY = 'eoc_cart'
 const RECENT_KEY = 'eoc_recent_orders'
 const CartContext = createContext(null)
@@ -33,7 +33,7 @@ export function CartProvider({ children }) {
       const next = { ...prev }
       const g = { shop: { slug: shop.slug, name: shop.name, deliveryFee: Number(shop.deliveryFee) || 0 }, items: { ...(prev[shop.slug]?.items || {}) } }
       if (qty <= 0) delete g.items[item.id]
-      else g.items[item.id] = { id: item.id, name: item.name, price: Number(item.price) || 0, image: item.image || null, emoji: item.emoji || '🛍️', qty: Math.min(50, qty) }
+      else g.items[item.id] = { id: item.id, name: item.name, price: Number(item.price) || 0, image: item.image || null, emoji: item.emoji || '🛍️', delivery: item.delivery || [], qty: Math.min(50, qty) }
       if (Object.keys(g.items).length) next[shop.slug] = g
       else delete next[shop.slug]
       return next
@@ -44,7 +44,7 @@ export function CartProvider({ children }) {
     setGroups((prev) => {
       const cur = prev[shop.slug]?.items?.[item.id]?.qty || 0
       const g = { shop: { slug: shop.slug, name: shop.name, deliveryFee: Number(shop.deliveryFee) || 0 }, items: { ...(prev[shop.slug]?.items || {}) } }
-      g.items[item.id] = { id: item.id, name: item.name, price: Number(item.price) || 0, image: item.image || null, emoji: item.emoji || '🛍️', qty: Math.min(50, cur + n) }
+      g.items[item.id] = { id: item.id, name: item.name, price: Number(item.price) || 0, image: item.image || null, emoji: item.emoji || '🛍️', delivery: item.delivery || [], qty: Math.min(50, cur + n) }
       return { ...prev, [shop.slug]: g }
     })
   }, [])

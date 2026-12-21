@@ -2,8 +2,8 @@
 
 _Last updated: December 2026_
 
-EarnOnCampus ("we", "the app") is a marketplace that connects student sellers and
-buyers on campus in Zimbabwe. This policy explains what information we collect and
+EarnOnCampus ("we", "the app") is a marketplace for buying and selling on and around
+campuses in Zimbabwe, open to students and non-students alike. This policy explains what information we collect and
 how we use it. We keep this short and honest.
 
 ## Information we collect
@@ -12,6 +12,9 @@ how we use it. We keep this short and honest.
 - Your name, email address and password (the password is stored only as a secure hash).
 - The phone number you give at checkout, so your next order is filled in for you.
 - Your order history: the orders you place in the app are saved to your account, so you can see them under **You → Your orders**.
+- Your messages: what you send and receive in the app's **Inbox**, with the time each was sent and, if you attach one, the item or order it is about.
+  Messages are stored on our server so they can be delivered; they are not end-to-end encrypted. We do not read
+  them, except when someone reports a conversation: the report includes its last 30 messages so we can look into it.
 
 **Sellers (people who create a shop):**
 - Shop details you enter: business name, tagline, WhatsApp number, EcoCash number
@@ -44,7 +47,8 @@ dialling *151# or using the EcoCash app). **EarnOnCampus never receives, process
 or stores your EcoCash PIN, card, or banking details** — the payment happens
 entirely between you and the seller through EcoCash. The app only records the
 order details (items, total, and the name, phone and address you provide) so the
-seller can confirm and fulfil it.
+seller can confirm and fulfil it. If you tap **I've paid**, the app also records when
+you did, and the EcoCash code if you choose to type it in, and shows both to the seller.
 
 ## Identity verification (ID cards)
 
@@ -75,6 +79,7 @@ one — verification is only required to run a shop.
 - To run the marketplace: show shops, take orders, deliver orders to sellers via WhatsApp.
 - To show buyers shops near them (when location is allowed).
 - To let sellers manage their shop and receive order notifications.
+- To deliver messages between buyers and sellers, and to look into conversations that are reported.
 - To verify that sellers are real, identifiable people.
 - To check listing text against our content rules before it is published.
 - To keep the service working and prevent abuse.
@@ -85,9 +90,11 @@ We **do not sell your personal data** to anyone.
 
 - Order details (your name, phone, delivery address and note) are shared with the
   seller you order from, so they can deliver.
+- Messages go to the person you are chatting with. They see your name (or your shop's
+  name) with your messages, but not your email address or phone number.
 - We use service providers strictly to operate the app:
   - **Render** — hosting for our backend server.
-  - **Neon** — the database where accounts, listings and orders are stored.
+  - **Neon** — the database where accounts, listings, orders and messages are stored.
   - **ImageKit** — storage and delivery of the product photos sellers upload.
   - **Resend** — sending password-reset emails (receives your email address only).
   - **Anthropic** — automated review of listing text before it is published. Only the
@@ -97,6 +104,7 @@ We **do not sell your personal data** to anyone.
 
 - You can decline location and photo permissions; the app still works (you just won't get nearby sorting or be able to add photos).
 - You can report a shop or listing from inside the app if something is wrong with it.
+- You can block or report a conversation from the **⋯** menu in the chat.
 
 ## Deleting your account and data
 
@@ -105,8 +113,10 @@ You can delete your account at any time inside the app, from **You → Delete my
 <https://earnoncampus.onrender.com/legal/delete-account.html>
 or by emailing **deanmahori@gmail.com**.
 
-Deletion permanently removes your account, your order history, and (if you have one)
-your shop, your listings and your photos. Sellers keep a record of past sales for
+Deletion permanently removes your account, your order history, your conversations
+(for both you and the person you were chatting with), and (if you have one) your shop,
+your listings and your photos. If a conversation of yours was reported, the report
+keeps its reason but its messages are deleted. Sellers keep a record of past sales for
 their business records, but your name, phone number and address are erased from
 the orders you placed, and from the orders your shop received.
 

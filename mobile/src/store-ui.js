@@ -1,13 +1,14 @@
-import { memo, useEffect, useState } from 'react'
-import { Alert, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native'
+import { memo, useEffect, useRef, useState } from 'react'
+import { Alert, Animated, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, ToastAndroid, View } from 'react-native'
 import { useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from './api'
 import { useAuth } from './auth'
 import { useCart } from './cart'
-import { CATEGORY_KEYS } from './categories'
+import { CATEGORY_KEYS, tintOf } from './categories'
 import { devLog } from './devlog'
 import { formatDistance } from './geo'
+import { Appear, Bump, PressScale, Pulse, useBump, useFly, useFlyTarget } from './motion'
 import { Button, Field, Price } from './ui'
 import { colors, radius, space } from './theme'
 
@@ -42,6 +43,10 @@ export function StoreHeader({ onBack, query = '', onChangeQuery }) {
   const first = (seller?.name || '').trim().split(/\s+/)[0]
   const [text, setText] = useState(query)
   useEffect(() => { setText(query) }, [query])
+  // Items added on this screen fly here, and the cart bumps when they land.
+  const cartRef = useRef(null)
+  const [cartScale, landed] = useBump(1.35)
+  useFlyTarget(cartRef, landed)
 
   const submit = () => {
     if (onChangeQuery) return onChangeQuery(text)
@@ -56,12 +61,14 @@ export function StoreHeader({ onBack, query = '', onChangeQuery }) {
             <Text style={s.backTxt}>‹</Text>
           </Pressable>
         ) : null}
-        <Text style={s.logo}>EarnOn<Text style={{ color: colors.amber }}>Campus</Text></Text>
+        <Text style={s.logo} numberOfLines={1} adjustsFontSizeToFit>EarnOn<Text style={{ color: colors.amber }}>Campus</Text></Text>
         <Pressable onPress={() => navigation.navigate('You')} hitSlop={10} style={s.youBtn} accessibilityLabel={seller ? 'Your account' : 'Sign in'}>
           <Text style={s.youTxt} numberOfLines={1}>{seller ? `Hi, ${first || 'you'}` : 'Sign in'} ›</Text>
         </Pressable>
         <Pressable onPress={() => navigation.navigate('Cart')} hitSlop={10} style={s.cartBtn} accessibilityLabel={`Cart, ${count} items`}>
-          <Text style={s.cartIcon}>🛒</Text>
+          <View ref={cartRef} collapsable={false}>
+            <Animated.Text style={[s.cartIcon, { transform: [{ scale: cartScale }] }]}>🛒</Animated.Text>
+          </View>
           <Text style={s.cartCount}>{count}</Text>
         </Pressable>
       </View>
@@ -79,6 +86,27 @@ export function StoreHeader({ onBack, query = '', onChangeQuery }) {
         <Pressable onPress={submit} style={s.searchBtn} accessibilityLabel="Search">
           <Text style={{ fontSize: 17 }}>🔍</Text>
         </Pressable>
+      </View>
+    </View>
+  )
+}
+
+// ── Plain page header (Inbox, a chat): the same dark band, with a title ──────
+export function PageHeader({ title, subtitle, onBack, onTitlePress, right }) {
+  const insets = useSafeAreaInsets()
+  return (
+    <View style={[s.head, { paddingTop: insets.top + space.sm }]}>
+      <View style={s.topRow}>
+        {onBack ? (
+          <Pressable onPress={onBack} hitSlop={12} style={s.back} accessibilityLabel="Back">
+            <Text style={s.backTxt}>‹</Text>
+          </Pressable>
+        ) : null}
+        <Pressable style={{ flex: 1, minHeight: 34, justifyContent: 'center' }} onPress={onTitlePress} disabled={!onTitlePress}>
+          <Text style={s.pageTitle} numberOfLines={1}>{title}</Text>
+          {subtitle ? <Text style={s.pageSub} numberOfLines={1}>{subtitle}</Text> : null}
+        </Pressable>
+        {right || null}
       </View>
     </View>
   )
@@ -104,23 +132,39 @@ export function InfoStrip({ children }) {
 }
 
 // ── Add to cart → − n + stepper ─────────────────────────────────────────────
-export function CartControl({ item, shop }) {
+// `from` is a ref to the item's photo: a copy of it flies to the cart.
+export function CartControl({ item, shop, from }) {
   const { qtyOf, setQty, add } = useCart()
+  const { fly } = useFly()
   const n = qtyOf(shop.slug, item.id)
-  if (!n) {
-    return (
-      <Pressable onPress={() => { add(shop, item, 1); toast('Added to cart') }} style={({ pressed }) => [s.addBtn, pressed && { opacity: 0.7 }]}>
-        <Text style={s.addTxt}>Add to cart</Text>
-      </Pressable>
-    )
+  // The button and the stepper swap places with a small pop.
+  const [scale, pop] = useBump(0.9)
+  const inCart = n > 0
+  const was = useRef(inCart)
+  useEffect(() => { if (was.current !== inCart) { was.current = inCart; pop() } }, [inCart, pop])
+  const addOne = () => {
+    add(shop, item, 1)
+    if (!fly(from, item)) toast('Added to cart')
   }
   return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      {inCart ? <Stepper n={n} onSet={(q) => setQty(shop, item, q)} /> : (
+        <PressScale onPress={addOne} style={s.addBtn} accessibilityRole="button" accessibilityLabel={`Add ${item.name} to cart`}>
+          <Text style={s.addTxt}>Add to cart</Text>
+        </PressScale>
+      )}
+    </Animated.View>
+  )
+}
+
+function Stepper({ n, onSet }) {
+  return (
     <View style={s.qty}>
-      <Pressable onPress={() => setQty(shop, item, n - 1)} style={s.qtyBtn} hitSlop={4} accessibilityLabel={n === 1 ? 'Remove from cart' : 'Remove one'}>
+      <Pressable onPress={() => onSet(n - 1)} style={s.qtyBtn} hitSlop={4} accessibilityLabel={n === 1 ? 'Remove from cart' : 'Remove one'}>
         <Text style={s.qtyTxt}>{n === 1 ? '🗑' : '−'}</Text>
       </Pressable>
-      <Text style={s.qtyNum}>{n}</Text>
-      <Pressable onPress={() => setQty(shop, item, n + 1)} style={s.qtyBtn} hitSlop={4} accessibilityLabel="Add one">
+      <Bump value={n}><Text style={s.qtyNum}>{n}</Text></Bump>
+      <Pressable onPress={() => onSet(n + 1)} style={s.qtyBtn} hitSlop={4} accessibilityLabel="Add one">
         <Text style={s.qtyTxt}>+</Text>
       </Pressable>
     </View>
@@ -150,42 +194,76 @@ export function Photo({ uri, fallback = null }) {
 }
 
 // ── Product card ────────────────────────────────────────────────────────────
-export const ProductCard = memo(function ProductCard({ item, shop, width, distance, hideShop, onOpen, onOpenShop }) {
+// The whole card opens the item and gives a little when pressed. On top of the
+// photo: "New" for three days, or how many were ordered (real orders only), and
+// where to find it. With `intro`, the first cards rise into place in turn.
+const NEW_FOR = 3 * 24 * 60 * 60 * 1000
+const POPULAR = 5
+
+export const ProductCard = memo(function ProductCard({ item, shop, width, distance, hideShop, intro = false, index = 0, onOpen, onOpenShop }) {
+  const photo = useRef(null)
   const isService = item.type === 'service'
+  const popular = item.ordered >= POPULAR
+  const fresh = !popular && item.createdAt > 0 && Date.now() - item.createdAt < NEW_FOR
+  const open = () => onOpen(item)
   return (
-    <View style={[s.card, { width }]}>
-      <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={item.name}>
-        <View style={s.imgWrap}>
+    <Appear play={intro} delay={Math.min(index, 7) * 45} from={16} style={{ width }}>
+      {/* Not one big button to a screen reader: the title opens the item, and
+          the shop link and cart button stay reachable on their own. */}
+      <PressScale to={0.97} dim={1} onPress={open} unstable_pressDelay={70} accessible={false} style={s.card}>
+        <View ref={photo} collapsable={false} style={[s.imgWrap, { backgroundColor: tintOf(item.category, shop.category) }]}>
           <Photo uri={item.image} fallback={<Text style={s.emoji}>{item.emoji || '🛍️'}</Text>} />
+          {popular ? <Text style={[s.tag, s.tagHot]}>🔥 {item.ordered} ordered</Text> : fresh ? <Text style={[s.tag, s.tagNew]}>New</Text> : null}
+          {item.campuses?.length ? <Text numberOfLines={1} style={s.place}>📍 {item.campuses.join(', ')}</Text> : null}
         </View>
-      </Pressable>
-      <View style={s.body}>
-        <Text numberOfLines={2} style={s.title} onPress={onOpen}>{item.name}</Text>
-        {isService ? <Text style={s.svc}>SERVICE</Text> : null}
-        <Price value={item.price} from={isService} size={20} />
-        {item.ordered >= 2 ? <Text style={s.meta}>{item.ordered} ordered</Text> : null}
-        {!hideShop ? (
-          <Text numberOfLines={1} style={s.meta}>
-            Sold by <Text style={s.link} onPress={onOpenShop}>{shop.name}</Text>
-            {shop.verified ? <Text style={s.tick}> ✓</Text> : null}
-            {distance != null ? `  ·  ${formatDistance(distance)}` : ''}
-          </Text>
-        ) : null}
-        <View style={s.act}>
+        <View style={s.body}>
+          <Text numberOfLines={2} style={s.title} onPress={open} accessibilityRole="button">{item.name}</Text>
+          {isService ? <Text style={s.svc}>SERVICE</Text> : null}
+          <Price value={item.price} from={isService} size={22} />
+          {item.ordered >= 2 && !popular ? <Text style={s.meta}>{item.ordered} ordered</Text> : null}
+          {!hideShop ? (
+            <Pressable onPress={() => onOpenShop?.(shop.slug)} hitSlop={4} accessibilityRole="button" accessibilityLabel={`Shop: ${shop.name}`}>
+              <Text numberOfLines={1} style={s.meta}>
+                <Text style={s.link}>{shop.name}</Text>
+                {shop.verified ? <Text style={s.tick}> ✓</Text> : null}
+                {distance != null ? `  ·  ${formatDistance(distance)}` : ''}
+              </Text>
+            </Pressable>
+          ) : null}
+          <View style={s.act}>
           {isService ? (
             // Services are priced "from $X": never checked out at that figure.
             // The buyer asks, and the two of them agree the price.
             shop.whatsapp ? (
-              <Pressable onPress={() => openWhatsapp(waLink(shop.whatsapp, askText(item, shop.name)))} style={[s.addBtn, s.plainBtn]}>
+              <PressScale onPress={() => openWhatsapp(waLink(shop.whatsapp, askText(item, shop.name)))} style={[s.addBtn, s.plainBtn]} accessibilityRole="button">
                 <Text style={s.addTxt}>Ask on WhatsApp</Text>
-              </Pressable>
+              </PressScale>
             ) : <Text style={s.meta}>Ask the shop to book</Text>
-          ) : <CartControl item={item} shop={shop} />}
+          ) : <CartControl item={item} shop={shop} from={photo} />}
+          </View>
         </View>
-      </View>
-    </View>
+      </PressScale>
+    </Appear>
   )
 })
+
+// Card-shaped placeholders while the first items load.
+export function CardSkeletons({ width, gap = 8, count = 6 }) {
+  return (
+    <Pulse style={{ flexDirection: 'row', flexWrap: 'wrap', gap, padding: gap }}>
+      {Array.from({ length: count }, (_, i) => (
+        <View key={i} style={[s.card, { width, flexGrow: 0 }]}>
+          <View style={[s.imgWrap, { backgroundColor: colors.wash }]} />
+          <View style={[s.body, { gap: 9 }]}>
+            <View style={[s.bone, { width: '85%' }]} />
+            <View style={[s.bone, { width: '40%', height: 16 }]} />
+            <View style={[s.bone, { height: 36, borderRadius: radius.pill, marginTop: 4 }]} />
+          </View>
+        </View>
+      ))}
+    </Pulse>
+  )
+}
 
 // ── Report a shop or item ───────────────────────────────────────────────────
 // Google Play expects any app hosting listings people write to let users flag
@@ -198,9 +276,11 @@ const REPORT_REASONS = [
   { key: 'other', label: 'Something else' },
 ]
 
-export function ReportModal({ visible, slug, productId = '', shopName, onClose }) {
+// Reports a shop or item by default. A chat passes its own title, reasons and
+// onSubmit (it reports the conversation, not a shop).
+export function ReportModal({ visible, slug, productId = '', shopName, onClose, title, note, reasons = REPORT_REASONS, onSubmit }) {
   const insets = useSafeAreaInsets()
-  const [reason, setReason] = useState('scam')
+  const [reason, setReason] = useState(reasons[0].key)
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
@@ -209,11 +289,12 @@ export function ReportModal({ visible, slug, productId = '', shopName, onClose }
   const submit = async () => {
     setErr(null); setBusy(true)
     try {
-      await api('/report', { method: 'POST', body: { slug, productId, reason, detail } })
+      if (onSubmit) await onSubmit({ reason, detail })
+      else await api('/report', { method: 'POST', body: { slug, productId, reason, detail } })
       setSent(true)
     } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
-  const close = () => { setSent(false); setDetail(''); setReason('scam'); setErr(null); onClose() }
+  const close = () => { setSent(false); setDetail(''); setReason(reasons[0].key); setErr(null); onClose() }
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
@@ -226,10 +307,10 @@ export function ReportModal({ visible, slug, productId = '', shopName, onClose }
           </>
         ) : (
           <>
-            <Text style={s.modalTitle}>{productId ? 'Report this item' : `Report ${shopName}`}</Text>
-            <Text style={[s.meta, { marginTop: space.sm }]}>Tell us what's wrong. Reports are private and reviewed by EarnOnCampus.</Text>
+            <Text style={s.modalTitle}>{title || (productId ? 'Report this item' : `Report ${shopName}`)}</Text>
+            <Text style={[s.meta, { marginTop: space.sm }]}>{note || "Tell us what's wrong. Reports are private and reviewed by EarnOnCampus."}</Text>
             <View style={{ marginTop: space.lg }}>
-              {REPORT_REASONS.map((r) => (
+              {reasons.map((r) => (
                 <Pressable key={r.key} onPress={() => setReason(r.key)} style={[s.reasonRow, reason === r.key && s.reasonRowOn]}>
                   <Text style={[s.reasonTxt, reason === r.key && { color: colors.onInk }]}>{r.label}</Text>
                 </Pressable>
@@ -262,6 +343,8 @@ const s = StyleSheet.create({
   back: { paddingRight: space.md, marginLeft: -2 },
   backTxt: { color: colors.onHead, fontSize: 32, lineHeight: 34, fontFamily: SANS },
   logo: { flex: 1, fontFamily: SERIF, fontSize: 21, color: colors.onHead, letterSpacing: -0.2 },
+  pageTitle: { fontFamily: SANS_SEMI, fontSize: 18, color: colors.onHead },
+  pageSub: { fontFamily: SANS, fontSize: 12, color: '#CFC7C0', marginTop: 1 },
   youBtn: { maxWidth: 130, paddingLeft: space.sm },
   youTxt: { fontFamily: SANS_MED, fontSize: 14, color: colors.onHead },
   cartBtn: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.md },
@@ -279,11 +362,16 @@ const s = StyleSheet.create({
   strip: { backgroundColor: colors.strip, paddingHorizontal: space.md, paddingVertical: 7 },
   stripTxt: { fontFamily: SANS, fontSize: 12, color: '#EDE7E1' },
 
-  card: { backgroundColor: colors.surface, borderRadius: radius.xs, overflow: 'hidden' },
+  card: { flexGrow: 1, backgroundColor: colors.surface, borderRadius: radius.md, overflow: 'hidden' },
   imgWrap: { width: '100%', aspectRatio: 1, backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  emoji: { fontSize: 48 },
-  body: { padding: 10, flex: 1, gap: 3 },
-  title: { fontFamily: SANS, fontSize: 14, lineHeight: 19, color: colors.ink },
+  emoji: { fontSize: 60 },
+  tag: { position: 'absolute', top: 8, left: 8, fontFamily: SANS_SEMI, fontSize: 11, lineHeight: 15, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
+  tagHot: { backgroundColor: colors.ink, color: colors.onInk },
+  tagNew: { backgroundColor: colors.amber, color: colors.ink },
+  place: { position: 'absolute', left: 8, bottom: 8, maxWidth: '85%', fontFamily: SANS_SEMI, fontSize: 11, lineHeight: 15, color: colors.ink, backgroundColor: 'rgba(255,255,255,0.93)', paddingHorizontal: 7, paddingVertical: 3, borderRadius: radius.pill, overflow: 'hidden' },
+  bone: { height: 11, borderRadius: 6, backgroundColor: colors.wash },
+  body: { padding: 10, flexGrow: 1, gap: 3 },
+  title: { fontFamily: SANS_MED, fontSize: 14, lineHeight: 19, color: colors.ink },
   svc: { alignSelf: 'flex-start', fontFamily: SANS_SEMI, fontSize: 10, letterSpacing: 0.6, color: colors.inkSoft, backgroundColor: colors.wash, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 3, overflow: 'hidden' },
   meta: { fontFamily: SANS, fontSize: 12, lineHeight: 17, color: colors.muted },
   link: { color: colors.link, fontFamily: SANS_MED },

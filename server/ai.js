@@ -19,7 +19,7 @@ function parseJson(res) {
 }
 
 const MOD_SYSTEM =
-  'You are a content moderator for EarnOnCampus, a student marketplace in Zimbabwe. ' +
+  'You are a content moderator for EarnOnCampus, a campus marketplace in Zimbabwe where students and local sellers buy and sell. ' +
   'Decide whether a listing may be published. BLOCK listings offering: sexual services or escorts; ' +
   'illegal drugs; weapons; stolen or counterfeit goods; academic cheating (writing, selling, or doing ' +
   "assignments, essays, or exams for someone to submit as their own work); scams; or other illegal or " +
@@ -54,7 +54,7 @@ export async function suggestListing({ name = '', categories = [] }) {
       model: MODEL,
       max_tokens: 300,
       system:
-        'You help a seller on EarnOnCampus (a Zimbabwe student marketplace) write a listing. ' +
+        'You help a seller on EarnOnCampus (a Zimbabwe campus marketplace) write a listing. ' +
         'Given a short product or service name, write a friendly, concrete one-sentence description ' +
         '(max 20 words, no emojis) and choose the single best category from this list: ' +
         `${categories.join(', ')}. Respond with ONLY JSON: {"description": "...", "category": "..."}.`,

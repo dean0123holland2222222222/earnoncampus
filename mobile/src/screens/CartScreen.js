@@ -7,7 +7,9 @@ import { useAuth } from '../auth'
 import { forgetRecentOrder, loadRecentOrders, useCart } from '../cart'
 import { CheckoutModal } from '../checkout'
 import AuthScreen from './AuthScreen'
-import { openWhatsapp, Photo, StoreHeader, storeStyles } from '../store-ui'
+import { Bump, PressScale } from '../motion'
+import { PayModal } from '../pay'
+import { Photo, StoreHeader, storeStyles } from '../store-ui'
 import { Button, Price } from '../ui'
 import { colors, radius, space } from '../theme'
 
@@ -26,6 +28,7 @@ export default function CartScreen({ navigation, route }) {
   // here remembers which shop you were checking out with and carries on.
   const [signInFor, setSignInFor] = useState(null)
   const [recent, setRecent] = useState([])
+  const [paying, setPaying] = useState(null) // an unpaid order, opened from its reminder
   const [refreshing, setRefreshing] = useState(false)
   const groupsRef = useRef(groups)
   groupsRef.current = groups
@@ -51,7 +54,7 @@ export default function CartScreen({ navigation, route }) {
         const items = {}
         for (const [id, it] of Object.entries(g.items)) {
           const m = live[id]
-          if (m && m.type !== 'service') items[id] = { ...it, name: m.name, price: m.price, image: m.image || null, emoji: m.emoji }
+          if (m && m.type !== 'service') items[id] = { ...it, name: m.name, price: m.price, image: m.image || null, emoji: m.emoji, delivery: m.delivery || [] }
         }
         if (Object.keys(items).length) next[slug] = { shop: { slug, name: data.business.name, deliveryFee: Number(data.business.deliveryFee) || 0 }, items }
         else delete next[slug]
@@ -91,6 +94,8 @@ export default function CartScreen({ navigation, route }) {
     }
   }, [seller, signInFor, openCheckout])
 
+  const reloadRecent = () => loadRecentOrders().then(setRecent)
+  const messageAbout = (o) => navigation.navigate('Chat', { orderId: o.id, orderRef: o.reference, title: o.shopName })
   const openProduct = (id) => navigation.navigate('Shops', { screen: 'Product', params: { id } })
   const list = Object.values(groups)
 
@@ -107,18 +112,13 @@ export default function CartScreen({ navigation, route }) {
 
         {recent.map((o) => (
           <View key={o.reference} style={styles.recent}>
-            <Text style={styles.recentTitle}>Your order from {o.shopName} · {money(o.total)}</Text>
-            {o.ecocashNumber ? <Text style={styles.meta}>Pay by EcoCash to {o.ecocashNumber}{o.ecocashName ? ` (${o.ecocashName})` : ''} · ref {o.reference}</Text> : null}
-            <View style={styles.recentActs}>
-              {o.whatsappUrl ? (
-                <Pressable onPress={() => openWhatsapp(o.whatsappUrl)} style={[styles.smallBtn, { backgroundColor: colors.success }]}>
-                  <Text style={[styles.smallBtnTxt, { color: colors.onInk }]}>Open WhatsApp again</Text>
-                </Pressable>
-              ) : null}
-              <Pressable onPress={async () => { await forgetRecentOrder(o.reference); setRecent(await loadRecentOrders()) }} style={styles.smallBtn}>
-                <Text style={styles.smallBtnTxt}>Hide</Text>
-              </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.recentTitle} numberOfLines={1}>{money(o.total)} to pay {o.shopName}</Text>
+              <Text style={styles.link} onPress={async () => { await forgetRecentOrder(o.reference); reloadRecent() }}>Hide this reminder</Text>
             </View>
+            <PressScale onPress={() => setPaying(o)} style={styles.payBtn} accessibilityRole="button">
+              <Text style={styles.payBtnTxt}>Pay now</Text>
+            </PressScale>
           </View>
         ))}
 
@@ -161,7 +161,7 @@ export default function CartScreen({ navigation, route }) {
                         <Pressable onPress={() => setQty(g.shop, i, i.qty - 1)} style={styles.qtyBtn} hitSlop={4} accessibilityLabel={i.qty === 1 ? 'Remove from cart' : 'Remove one'}>
                           <Text style={styles.qtyTxt}>{i.qty === 1 ? '🗑' : '−'}</Text>
                         </Pressable>
-                        <Text style={styles.qtyNum}>{i.qty}</Text>
+                        <Bump value={i.qty}><Text style={styles.qtyNum}>{i.qty}</Text></Bump>
                         <Pressable onPress={() => setQty(g.shop, i, i.qty + 1)} style={styles.qtyBtn} hitSlop={4} accessibilityLabel="Add one">
                           <Text style={styles.qtyTxt}>+</Text>
                         </Pressable>
@@ -172,9 +172,14 @@ export default function CartScreen({ navigation, route }) {
                 </View>
               ))}
               <View style={styles.sums}>
-                <View style={styles.sumRow}><Text style={styles.sum}>Subtotal ({plural(n, 'item')})</Text><Text style={styles.sum}>{money(subtotal)}</Text></View>
-                {g.shop.deliveryFee ? <View style={styles.sumRow}><Text style={styles.sum}>Delivery</Text><Text style={styles.sum}>{money(g.shop.deliveryFee)}</Text></View> : null}
-                <View style={styles.sumRow}><Text style={styles.total}>Total</Text><Text style={styles.total}>{money(subtotal + (g.shop.deliveryFee || 0))}</Text></View>
+                <View style={styles.sumRow}><Text style={styles.total}>{plural(n, 'item')}</Text><Text style={styles.total}>{money(subtotal)}</Text></View>
+                {/* Items that list delivery options: pick-up or delivery is chosen
+                    at checkout. Older listings always pay the shop's fee. */}
+                {g.shop.deliveryFee ? (
+                  <Text style={styles.meta}>
+                    {items.some((i) => i.delivery?.length) ? `Delivery is ${money(g.shop.deliveryFee)} more, if you choose it at checkout.` : `Plus ${money(g.shop.deliveryFee)} delivery.`}
+                  </Text>
+                ) : null}
               </View>
               {isClosed
                 ? <Button title="Remove these items" variant="plain" style={styles.pillBtn} onPress={() => clearShop(slug)} />
@@ -186,9 +191,11 @@ export default function CartScreen({ navigation, route }) {
 
       <CheckoutModal
         checkout={checkout}
-        onClose={() => { setCheckout(null); loadRecentOrders().then(setRecent) }}
+        onClose={() => { setCheckout(null); reloadRecent() }}
         onPlaced={(slug) => clearShop(slug)}
+        onMessage={messageAbout}
       />
+      <PayModal order={paying} onClose={() => { setPaying(null); reloadRecent() }} onMessage={paying?.id ? messageAbout : undefined} />
 
       <SignInModal visible={Boolean(signInFor)} onClose={() => setSignInFor(null)} />
     </View>
@@ -226,17 +233,16 @@ const styles = StyleSheet.create({
   qtyNum: { fontFamily: SANS_SEMI, fontSize: 15, color: colors.ink },
   sums: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.rule, paddingTop: space.md, marginBottom: space.md },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 },
-  sum: { fontFamily: SANS, fontSize: 14, color: colors.ink },
   total: { fontFamily: SANS_SEMI, fontSize: 16, color: colors.ink },
   pillBtn: { borderRadius: radius.pill, height: 46, marginTop: space.md },
   meta: { fontFamily: SANS, fontSize: 13, lineHeight: 19, color: colors.muted },
   empty: { alignItems: 'center', padding: space.xxl, gap: space.sm },
   emptyTitle: { fontFamily: SANS_SEMI, fontSize: 19, color: colors.ink },
-  recent: { backgroundColor: '#FFF8E6', borderWidth: 1, borderColor: '#F2D58A', borderRadius: radius.sm, marginHorizontal: space.md, marginBottom: space.sm, padding: space.md },
-  recentTitle: { fontFamily: SANS_SEMI, fontSize: 14, color: colors.ink, marginBottom: 2 },
-  recentActs: { flexDirection: 'row', gap: space.sm, marginTop: space.sm, flexWrap: 'wrap' },
-  smallBtn: { height: 34, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.rule, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  smallBtnTxt: { fontFamily: SANS_SEMI, fontSize: 13, color: colors.ink },
+  recent: { flexDirection: 'row', alignItems: 'center', gap: space.md, backgroundColor: '#FFF8E6', borderWidth: 1, borderColor: '#F2D58A', borderRadius: radius.md, marginHorizontal: space.md, marginBottom: space.sm, padding: space.md },
+  recentTitle: { fontFamily: SANS_SEMI, fontSize: 15, lineHeight: 21, color: colors.ink },
+  link: { fontFamily: SANS, fontSize: 13, lineHeight: 20, color: colors.link },
+  payBtn: { height: 40, paddingHorizontal: space.lg, borderRadius: radius.pill, backgroundColor: colors.buy, alignItems: 'center', justifyContent: 'center' },
+  payBtnTxt: { fontFamily: SANS_SEMI, fontSize: 14, color: colors.ink },
   modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.lg, paddingBottom: space.md, backgroundColor: colors.head },
   modalTitle: { fontFamily: SANS_SEMI, fontSize: 17, color: colors.onHead, flex: 1, marginRight: space.md },
   modalClose: { fontSize: 18, color: colors.onHead },

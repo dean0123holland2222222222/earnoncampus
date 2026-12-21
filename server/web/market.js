@@ -19,6 +19,39 @@
   const money = (n) => '$' + Number(n || 0).toFixed(2)
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 
+  // ── Where it's found and how you get it ────────────────────────────────────
+  // Every listing names its campus(es) and delivery options. Campus keys are
+  // short names ("CUT"); the full names load from /api/campuses when needed.
+  const DELIVERY = {
+    pickup: 'Pick-up', campus: 'Delivery on campus', town: 'Delivery off campus', courier: 'Courier or bus parcel',
+    meet: 'Meet on campus', visit: 'Comes to you', online: 'Online or by phone',
+  }
+  const PRODUCT_WAYS = ['pickup', 'campus', 'town', 'courier']
+  const FEE_METHODS = ['campus', 'town'] // the shop's delivery fee applies only to these
+  const ADDRESS_METHODS = ['campus', 'town', 'courier']
+  const ADDRESS_HINT = { campus: 'Hostel and room, or a lecture room', town: 'Street address or a landmark', courier: 'Town, and which courier or bus to send it with' }
+  function deliveryCost(key, fee) {
+    if (key === 'courier') return 'cost agreed with the seller'
+    if (FEE_METHODS.includes(key)) return fee > 0 ? '+' + money(fee) : 'free'
+    return key === 'pickup' ? 'free' : ''
+  }
+  // The ways an order can reach the buyer: those every item offers, else any.
+  function waysToGet(items) {
+    const sets = items.map((i) => i.delivery || []).filter((d) => d.length)
+    if (!sets.length) return []
+    const common = sets.reduce((acc, d) => acc.filter((k) => d.includes(k)))
+    const pool = common.length ? common : [...new Set(sets.flat())]
+    return PRODUCT_WAYS.filter((k) => pool.includes(k))
+  }
+  let campusNames = null
+  async function loadCampuses() {
+    if (campusNames) return campusNames
+    try { const { campuses } = await api('/campuses'); campusNames = Object.fromEntries(campuses.map((c) => [c.key, c.name])) }
+    catch { campusNames = {} }
+    return campusNames
+  }
+  const campusName = (key) => (campusNames && campusNames[key]) || key
+
   // ── DOM helpers ────────────────────────────────────────────────────────────
   function h(tag, props, ...kids) {
     const el = document.createElement(tag)
@@ -107,7 +140,7 @@
       const g = c[shop.slug] || { items: {} }
       g.shop = { slug: shop.slug, name: shop.name, deliveryFee: Number(shop.deliveryFee) || 0 }
       if (qty <= 0) delete g.items[item.id]
-      else g.items[item.id] = { id: item.id, name: item.name, price: Number(item.price) || 0, image: item.image || null, emoji: item.emoji || '🛍️', qty: Math.min(50, qty) }
+      else g.items[item.id] = { id: item.id, name: item.name, price: Number(item.price) || 0, image: item.image || null, emoji: item.emoji || '🛍️', delivery: item.delivery || [], qty: Math.min(50, qty) }
       if (Object.keys(g.items).length) c[shop.slug] = g
       else delete c[shop.slug]
       this.save(c)
@@ -146,7 +179,7 @@
     return h('nav', { class: 'cats', 'aria-label': 'Categories' }, link('All', null), CATEGORIES.map((c) => link(c, c)))
   }
 
-  const strip = () => h('div', { class: 'strip' }, h('div', { class: 'wrap' }, 'Buy from students on campus · Pay the seller by EcoCash · Your order goes to them on WhatsApp'))
+  const strip = () => h('div', { class: 'strip' }, h('div', { class: 'wrap' }, 'Students and local sellers · Pay the seller by EcoCash · Your order goes to them on WhatsApp'))
 
   function footer() {
     return h('footer', { class: 'foot' },
@@ -206,6 +239,7 @@
         isService ? h('span', { class: 'svc' }, 'Service') : null,
         price(item.price, { from: isService }),
         item.ordered >= 2 ? h('div', { class: 'social' }, `${item.ordered} ordered`) : null,
+        item.campuses && item.campuses.length ? h('div', { class: 'soldby' }, '📍 ' + item.campuses.join(', ')) : null,
         opts.hideShop ? null : h('div', { class: 'soldby' }, 'Sold by ', h('a', { href: '/s/' + encodeURIComponent(shop.slug) }, shop.name), shop.verified ? h('span', { class: 'tick', title: 'Verified seller' }, ' ✓') : null),
         // Services are priced "from $X": never checked out at that figure.
         // The buyer asks, and the two of them agree the price.
@@ -237,26 +271,43 @@
     const params = new URLSearchParams(location.search)
     let q = params.get('q') || ''
     let cat = params.get('c') || null
+    let campus = params.get('campus') || store.get('eoc:campus') || null
 
     const stop = showLoading(header({ q }))
     let products, sellers
     try {
-      [{ products }, { sellers }] = await Promise.all([api('/products'), api('/sellers')])
+      [{ products }, { sellers }] = await Promise.all([api('/products'), api('/sellers'), loadCampuses()])
     } catch (e) { stop(); return render(header({ q }), errorView(e.message, homePage)) }
     stop()
+
+    // Campuses with something on sale (plus the one chosen), busiest first.
+    const counts = {}
+    for (const p of products) for (const k of p.campuses || []) counts[k] = (counts[k] || 0) + 1
+    if (campus && !counts[campus]) counts[campus] = 0
+    const campusSel = h('select', { class: 'campussel', 'aria-label': 'Campus' },
+      h('option', { value: '' }, 'All campuses'),
+      Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).map((k) =>
+        h('option', { value: k, selected: k === campus || null }, `${campusName(k)}${k !== campusName(k) ? ' (' + k + ')' : ''} · ${plural(counts[k], 'item')}`)))
+    campusSel.addEventListener('change', () => {
+      campus = campusSel.value || null
+      if (campus) store.set('eoc:campus', campus); else store.del('eoc:campus')
+      draw()
+    })
+    const campusBar = h('div', { class: 'campusbar' }, h('div', { class: 'wrap' }, h('span', null, '📍 Shop at'), campusSel))
 
     const grid = h('div', { class: 'grid' })
     const title = h('h2', { class: 'sec-title pad' })
     const empty = h('div', { class: 'empty', hidden: true })
     const shopsBand = sellers.length ? h('section', { class: 'band' },
       h('h2', { class: 'sec-title' }, 'Shops on campus'),
-      h('div', { class: 'shops' }, sellers.map((s, i) => h('a', { class: 'shopcard', href: '/s/' + encodeURIComponent(s.slug) },
+      h('div', { class: 'shops' }, sellers.map((s, i) => h('a', { class: 'shopcard', href: '/s/' + encodeURIComponent(s.slug), 'data-campuses': (s.campuses || []).join('|') },
         h('div', { class: 'cover' }, s.cover ? h('img', { src: s.cover, alt: '', loading: i < 4 ? 'eager' : 'lazy' }) : (s.businessName || '?').trim().charAt(0).toUpperCase()),
         h('div', { class: 'nm' }, s.businessName, s.verified ? h('span', { class: 'tick' }, ' ✓') : null),
         h('div', { class: 'sub' }, s.category || 'Shop'))))) : null
     let catNav = categoryStrip(cat, pick)
 
     function matches(p) {
+      if (campus && !(p.campuses || []).includes(campus)) return false
       if (cat && p.category !== cat && p.shop.category !== cat) return false
       const needle = q.trim().toLowerCase()
       if (!needle) return true
@@ -267,20 +318,25 @@
       grid.textContent = ''
       // The first rows are on screen at once: load those photos now, the rest as they scroll in.
       rows.forEach((p, i) => grid.append(productCard(p, p.shop, { eager: i < 6 })))
-      const label = q.trim() ? `Results for “${q.trim()}”` : cat || 'Everything on campus'
+      const label = q.trim() ? `Results for “${q.trim()}”` : cat || (campus ? `Everything at ${campus}` : 'Everything on campus')
       title.textContent = ''
       title.append(label, h('small', null, plural(rows.length, 'item')))
-      if (shopsBand) shopsBand.hidden = Boolean(q.trim() || cat)
+      if (shopsBand) {
+        shopsBand.hidden = Boolean(q.trim() || cat)
+        // Only the shops with something at the chosen campus.
+        for (const a of shopsBand.querySelectorAll('.shopcard')) a.hidden = Boolean(campus) && !(a.dataset.campuses || '').split('|').includes(campus)
+      }
       empty.hidden = rows.length > 0
       empty.textContent = ''
       empty.append(
-        h('h2', null, products.length ? 'No matching items' : 'Nothing on sale yet'),
-        h('p', null, products.length ? 'Try another word, or browse all categories.' : 'Shops are opening soon — check back later.'),
-        products.length && (q || cat) ? h('a', { class: 'btn plain', href: '/shops' }, 'See everything') : null)
+        h('h2', null, !products.length ? 'Nothing on sale yet' : campus && !q.trim() && !cat ? `Nothing at ${campus} yet` : 'No matching items'),
+        h('p', null, products.length ? 'Try another word, or look at every campus.' : 'Shops are opening soon — check back later.'),
+        products.length && (q || cat || campus) ? h('button', { class: 'btn plain', type: 'button', onclick: () => { q = ''; cat = null; campus = null; store.del('eoc:campus'); campusSel.value = ''; pick(null) } }, 'See everything') : null)
       const url = new URL(location.href)
       url.search = ''
       if (q.trim()) url.searchParams.set('q', q.trim())
       if (cat) url.searchParams.set('c', cat)
+      if (campus) url.searchParams.set('campus', campus)
       history.replaceState(null, '', url)
     }
     function pick(value) {
@@ -291,7 +347,7 @@
     }
     const onSearch = (value) => { q = value; draw() }
 
-    render(header({ q, onSearch }), catNav, strip(), recentOrderBanners(), shopsBand, title, grid, empty, footer())
+    render(header({ q, onSearch }), campusBar, catNav, strip(), recentOrderBanners(), shopsBand, title, grid, empty, footer())
     draw()
   }
 
@@ -349,7 +405,7 @@
   async function productPage(id) {
     const stop = showLoading(header())
     let data
-    try { data = await api('/products/' + encodeURIComponent(id)) } catch (e) {
+    try { [data] = await Promise.all([api('/products/' + encodeURIComponent(id)), loadCampuses()]) } catch (e) {
       stop()
       if (e.status === 404) {
         return render(header(), h('div', { class: 'empty' },
@@ -396,7 +452,12 @@
             p.ordered >= 2 ? h('div', { class: 'row social' }, `${p.ordered} ordered on EarnOnCampus`) : null,
             h('hr'),
             price(p.price, { from: isService, big: true }),
-            !isService ? h('div', { class: 'row meta' }, shop.deliveryFee ? `+ ${money(shop.deliveryFee)} delivery` : 'No delivery fee — arrange pickup or drop-off with the seller') : null,
+            p.campuses && p.campuses.length ? h('div', { class: 'row fact' }, h('b', null, 'Found at'), h('span', null, p.campuses.map(campusName).join(' · '))) : null,
+            p.delivery && p.delivery.length
+              ? h('div', { class: 'row fact' }, h('b', null, isService ? 'How' : 'Getting it'),
+                h('span', null, p.delivery.map((k) => DELIVERY[k] + (isService ? '' : ' · ' + deliveryCost(k, shop.deliveryFee))).join('  /  ')))
+              // Older listings, from before sellers chose delivery options.
+              : !isService ? h('div', { class: 'row meta' }, shop.deliveryFee ? `+ ${money(shop.deliveryFee)} delivery` : 'No delivery fee — arrange pickup or drop-off with the seller') : null,
             meta ? h('div', { class: 'row meta' }, meta) : null,
             !shop.acceptsPayment && !isService ? h('div', { class: 'row warn' }, 'This shop hasn’t set up EcoCash yet — you’ll arrange payment on WhatsApp.') : null,
             buyBox)),
@@ -426,7 +487,7 @@
         for (const id of Object.keys(g.items)) {
           const m = live[id]
           if (!m || m.type === 'service') delete g.items[id]
-          else Object.assign(g.items[id], { name: m.name, price: m.price, image: m.image || null, emoji: m.emoji })
+          else Object.assign(g.items[id], { name: m.name, price: m.price, image: m.image || null, emoji: m.emoji, delivery: m.delivery || [] })
         }
         if (!Object.keys(g.items).length) delete c[slug]
       } catch (e) {
@@ -479,8 +540,12 @@
               h('button', { class: 'linkbtn', type: 'button', onclick: () => { cart.set(g.shop, i, 0); listView() } }, 'Delete'))))),
         h('div', { class: 'line' }, h('div', { class: 'info' },
           h('div', { class: 'sum' }, h('span', null, `Subtotal (${plural(items.reduce((a, i) => a + i.qty, 0), 'item')})`), h('span', null, money(subtotal))),
-          g.shop.deliveryFee ? h('div', { class: 'sum' }, h('span', null, 'Delivery'), h('span', null, money(g.shop.deliveryFee))) : null,
-          h('div', { class: 'sum total' }, h('span', null, 'Total'), h('span', null, money(subtotal + g.shop.deliveryFee))),
+          ...(waysToGet(items).length
+            // Pick-up or delivery is chosen at checkout; the fee is only for delivery.
+            ? [g.shop.deliveryFee ? h('div', { class: 'sum' }, h('span', null, 'Delivery, if you choose it'), h('span', null, money(g.shop.deliveryFee))) : null,
+              h('div', { class: 'sum total' }, h('span', null, 'Total'), h('span', null, money(subtotal) + (g.shop.deliveryFee ? '+' : '')))]
+            : [g.shop.deliveryFee ? h('div', { class: 'sum' }, h('span', null, 'Delivery'), h('span', null, money(g.shop.deliveryFee))) : null,
+              h('div', { class: 'sum total' }, h('span', null, 'Total'), h('span', null, money(subtotal + g.shop.deliveryFee)))]),
           isClosed
             ? h('button', { class: 'btn plain full', type: 'button', onclick: () => { cart.clearShop(slug); listView() } }, 'Remove these items')
             : h('button', { class: 'btn full tall', type: 'button', onclick: () => checkoutView(slug) }, `Checkout with ${g.shop.name}`))))
@@ -494,7 +559,12 @@
       else history.pushState({ v: 'checkout' }, '', '/cart?checkout=' + encodeURIComponent(slug))
       const items = Object.values(g.items)
       const subtotal = items.reduce((s, i) => s + i.price * i.qty, 0)
-      const fee = g.shop.deliveryFee || 0
+      const shopFee = g.shop.deliveryFee || 0
+      const ways = waysToGet(items)
+      let method = ways.length === 1 ? ways[0] : null // one way: nothing to choose
+      // Older listings (no options) pay the shop's fee as before.
+      const fee = () => (ways.length ? (FEE_METHODS.includes(method) ? shopFee : 0) : shopFee)
+      const needsAddress = () => ways.length > 0 && ADDRESS_METHODS.includes(method)
       const form = Object.assign({ name: '', phone: '', address: '' }, store.get('eoc:me') || {}, { note: '' })
       const err = h('p', { class: 'err', hidden: true })
       const field = (key, label, attrs) => {
@@ -502,16 +572,46 @@
         input.addEventListener('input', () => { form[key] = input.value })
         return [h('label', { for: 'f-' + key }, label), input]
       }
-      const place = h('button', { class: 'btn full tall buy', type: 'button' }, `Place order · ${money(subtotal + fee)}`)
+      const place = h('button', { class: 'btn full tall buy', type: 'button' })
+      const feeRow = h('div', { class: 'sum' })
+      const totalRow = h('div', { class: 'sum total' })
+      const [addrLabel, addrInput] = field('address', 'Where to deliver (optional)', { maxlength: '200', placeholder: 'Res block and room, or a meet-up spot' })
+      const addrBox = h('div', null, addrLabel, addrInput)
+      function refresh() {
+        const f = fee()
+        feeRow.textContent = ''
+        if (f) feeRow.append(h('span', null, 'Delivery'), h('span', null, money(f)))
+        else if (method === 'courier') feeRow.append(h('span', null, 'Courier'), h('span', null, 'agreed with the seller'))
+        feeRow.hidden = !f && method !== 'courier'
+        totalRow.textContent = ''
+        totalRow.append(h('span', null, 'Total'), h('span', null, money(subtotal + f)))
+        place.textContent = `Place order · ${money(subtotal + f)}`
+        // Pick-up needs no address; delivery needs one.
+        addrBox.hidden = ways.length > 0 && !needsAddress()
+        if (needsAddress()) { addrLabel.textContent = 'Where to deliver'; addrInput.placeholder = ADDRESS_HINT[method] }
+      }
+      const waysBox = ways.length ? h('section', { class: 'cartgroup' },
+        h('h2', null, 'How do you want it?'),
+        ways.map((k) => {
+          const input = h('input', { type: 'radio', name: 'way', value: k, id: 'way-' + k, checked: method === k || null })
+          input.addEventListener('change', () => { method = k; err.hidden = true; refresh() })
+          return h('label', { class: 'way', for: 'way-' + k }, input, h('span', null, DELIVERY[k]), h('small', null, deliveryCost(k, shopFee)))
+        })) : null
       place.addEventListener('click', async () => {
         err.hidden = true
+        if (ways.length && !method) { err.textContent = 'Choose how you want to get your order.'; err.hidden = false; return }
         if (!form.name.trim() || !form.phone.trim()) { err.textContent = 'Please enter your name and phone number.'; err.hidden = false; return }
+        if (needsAddress() && !form.address.trim()) { err.textContent = 'Tell the seller where to deliver.'; err.hidden = false; return }
         place.disabled = true
         place.textContent = 'Placing your order…'
         try {
           const result = await api(`/store/${encodeURIComponent(slug)}/order`, {
             method: 'POST',
-            body: { items: items.map((i) => ({ id: i.id, qty: i.qty })), customer: form },
+            body: {
+              items: items.map((i) => ({ id: i.id, qty: i.qty })),
+              customer: ways.length && !needsAddress() ? Object.assign({}, form, { address: '' }) : form,
+              fulfilment: ways.length ? method : undefined,
+            },
           })
           store.set('eoc:me', { name: form.name, phone: form.phone, address: form.address })
           store.set(LAST_PREFIX + slug, Object.assign({ at: Date.now(), shopName: g.shop.name }, result))
@@ -520,7 +620,7 @@
         } catch (e) {
           err.textContent = e.message; err.hidden = false
           place.disabled = false
-          place.textContent = `Place order · ${money(subtotal + fee)}`
+          refresh()
         }
       })
       render(
@@ -530,20 +630,22 @@
           h('section', { class: 'cartgroup' },
             h('h2', null, `Checkout · ${g.shop.name}`),
             items.map((i) => h('div', { class: 'sum' }, h('span', null, `${i.qty} × ${i.name}`), h('span', null, money(i.price * i.qty)))),
-            fee ? h('div', { class: 'sum' }, h('span', null, 'Delivery'), h('span', null, money(fee))) : null,
-            h('div', { class: 'sum total' }, h('span', null, 'Total'), h('span', null, money(subtotal + fee)))),
+            feeRow,
+            totalRow),
+          waysBox,
           h('section', { class: 'cartgroup' },
             h('h2', null, 'Your details'),
             h('p', { class: 'note' }, 'Sent to the seller so they can deliver or arrange pickup.'),
             field('name', 'Full name', { autocomplete: 'name', maxlength: '80', placeholder: 'Tendai Moyo' }),
             field('phone', 'Phone number', { type: 'tel', autocomplete: 'tel', maxlength: '30', placeholder: '077 123 4567' }),
-            field('address', 'Where to deliver (optional)', { maxlength: '200', placeholder: 'Res block and room, or a meet-up spot' }),
+            addrBox,
             field('note', 'Note for the seller (optional)', { textarea: true, maxlength: '300', placeholder: 'No chilli please' }),
             err,
             h('div', { class: 'stack' }, place),
             h('p', { class: 'secure' }, 'Next you’ll see the seller’s EcoCash number. You pay them directly — EarnOnCampus never holds your money.'))),
         footer(),
       )
+      refresh()
       window.scrollTo(0, 0)
     }
 

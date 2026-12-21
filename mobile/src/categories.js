@@ -18,3 +18,11 @@ export const CATEGORIES = [
 ]
 
 export const CATEGORY_KEYS = CATEGORIES.map((c) => c.key)
+
+// A soft colour per category, behind items that have no photo.
+const TINTS = {
+  Food: '#FFE7D1', Drinks: '#DBF0FB', Fashion: '#F1E1F7', Thrift: '#DFF2DF', Beauty: '#FCDFE8',
+  Electronics: '#E1E7FB', Repairs: '#EDE6DA', Tutoring: '#FFEFC4', Academic: '#E3ECF8', Printing: '#E5EAEE',
+  Design: '#FBE3D6', Events: '#FFE0EA', Airtime: '#DAF3EB', Services: '#F0E8DA', Other: '#F4EFEA',
+}
+export const tintOf = (...categories) => TINTS[categories.find((c) => TINTS[c])] || TINTS.Other

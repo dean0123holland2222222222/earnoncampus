@@ -14,6 +14,8 @@ import {
 } from './db.js'
 import { hashPassword, verifyPassword, signToken, requireAuth, optionalAuth, publicSeller } from './auth.js'
 import { moderateListing, suggestListing, aiEnabled } from './ai.js'
+import { mountChat, deleteConversationsFor, postOrderMessage } from './chat.js'
+import { CAMPUSES, DELIVERY, FEE_METHODS, ADDRESS_METHODS, cleanCampuses, cleanDelivery, deliveryLabel } from './campuses.js'
 
 const DEFAULT_CATEGORIES = ['Food', 'Drinks', 'Fashion', 'Thrift', 'Beauty', 'Electronics', 'Repairs', 'Tutoring', 'Academic', 'Printing', 'Design', 'Events', 'Airtime', 'Services', 'Other']
 
@@ -144,6 +146,9 @@ const authLimiter = rateLimit({
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 240,
+  // Chat is polled every few seconds while open, so it has per-account limits
+  // of its own instead (server/chat.js).
+  skip: (req) => req.path.startsWith('/api/me/conversations'),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests. Please slow down and try again.' },
@@ -214,13 +219,18 @@ function normalizeWhatsapp(input) {
 function buildWhatsappLink(seller, order) {
   if (!seller.whatsapp) return null
   const lines = order.items.map((i) => `• ${i.qty} x ${i.name} — $${(i.qty * i.price).toFixed(2)}`)
+  // Orders from before delivery methods existed always paid the shop's fee.
+  const fee = order.deliveryFee ?? (Number(seller.deliveryFee) || 0)
   const msg =
     `*New order — ${seller.businessName}*\n\n` +
     `${lines.join('\n')}\n` +
-    (seller.deliveryFee ? `Delivery: $${Number(seller.deliveryFee).toFixed(2)}\n` : '') +
+    (fee ? `Delivery: $${Number(fee).toFixed(2)}\n` : '') +
     `*Total: $${order.total.toFixed(2)}*\n` +
-    (seller.ecocashNumber ? `I'm paying via EcoCash to ${seller.ecocashNumber}.\n` : '') +
+    (order.buyerPaid
+      ? `I've paid${seller.ecocashNumber ? ` by EcoCash to ${seller.ecocashNumber}` : ''}.${order.buyerPaid.code ? ` EcoCash code: ${order.buyerPaid.code}` : ''}\n`
+      : seller.ecocashNumber ? `I'm paying via EcoCash to ${seller.ecocashNumber}.\n` : '') +
     `\nCustomer: ${order.customer.name}\nPhone: ${order.customer.phone}\n` +
+    (order.fulfilment ? `How: ${deliveryLabel(order.fulfilment)}\n` : '') +
     (order.customer.address ? `Deliver to: ${order.customer.address}\n` : '') +
     (order.customer.note ? `Note: ${order.customer.note}\n` : '') +
     `\nRef: ${order.reference}`
@@ -242,8 +252,20 @@ function safeImageUrl(v) {
 }
 
 function publicProduct(p) {
-  return { id: p.id, name: p.name, description: p.description, price: p.price, category: p.category, emoji: p.emoji, image: p.image || null, type: p.type === 'service' ? 'service' : 'product', available: p.available !== false }
+  return {
+    id: p.id, name: p.name, description: p.description, price: p.price, category: p.category, emoji: p.emoji,
+    image: p.image || null, type: p.type === 'service' ? 'service' : 'product', available: p.available !== false,
+    // Where it can be found and how the buyer gets it (empty on older listings).
+    campuses: p.campuses || [], delivery: p.delivery || [],
+    createdAt: p.createdAt || 0, // for the "New" tag on cards
+  }
 }
+
+// Every listing must say where it can be found and how the buyer gets it.
+const CAMPUS_REQUIRED = 'Choose the campus where buyers can get this (you can pick more than one).'
+const deliveryRequired = (type) => (type === 'service'
+  ? 'Choose how you provide this service: meet on campus, go to the buyer, or online.'
+  : 'Choose how buyers get this: pick-up, delivery, or courier.')
 
 // ════════════════════════ AUTH ════════════════════════
 // One account for buying and selling, like Amazon: sign up with your name, then
@@ -411,7 +433,7 @@ app.put('/api/me', requireAuth, async (req, res) => {
 // Seller-only routes: an account without a shop gets a clear answer instead of
 // half-working (adding products to a shop that doesn't exist).
 function requireShop(req, res, next) {
-  if (!hasShop(req.seller)) return res.status(403).json({ error: 'Create your shop first (Sell tab).' })
+  if (!hasShop(req.seller)) return res.status(403).json({ error: 'Open a shop first: You → Start selling.' })
   next()
 }
 
@@ -425,8 +447,8 @@ app.get('/api/me/purchases', requireAuth, (req, res) => {
       const shop = findSellerById(o.sellerId)
       const open = shop && hasShop(shop) && !o.shopDeleted
       return {
-        id: o.id, reference: o.reference, createdAt: o.createdAt, status: o.status,
-        total: o.total, items: (o.items || []).map((i) => ({ id: i.id, name: i.name, price: i.price, qty: i.qty })),
+        id: o.id, reference: o.reference, createdAt: o.createdAt, status: o.status, buyerPaid: o.buyerPaid || null,
+        total: o.total, fulfilment: o.fulfilment || null, items: (o.items || []).map((i) => ({ id: i.id, name: i.name, price: i.price, qty: i.qty })),
         shop: open
           ? { slug: shop.slug, name: shop.businessName, live: isStoreLive(shop), ecocashNumber: shop.ecocashNumber || '', ecocashName: shop.ecocashName || '' }
           : { slug: null, name: 'A shop that has closed', live: false, ecocashNumber: '', ecocashName: '' },
@@ -435,6 +457,36 @@ app.get('/api/me/purchases', requireAuth, (req, res) => {
     })
   res.json({ orders: list })
 })
+
+// "I've paid": the buyer says the EcoCash transfer is done, with the code from
+// the EcoCash SMS if they have it. This is only their word for it, so the order
+// stays pending until the seller checks their own EcoCash and marks it paid.
+app.post('/api/me/purchases/:id/paid', requireAuth, async (req, res) => {
+  const o = orders().find((x) => x.id === req.params.id && x.buyerId === req.seller.id)
+  if (!o) return res.status(404).json({ error: 'Order not found.' })
+  const code = clip(req.body?.code, 40).replace(/\s+/g, ' ')
+  const before = o.buyerPaid
+  // Tapping again changes nothing; adding or correcting the code does.
+  if (o.status !== 'paid' && (!before || (code && code !== before.code))) {
+    const times = (before?.times || 0) + 1
+    if (times > 5) return res.status(429).json({ error: 'You’ve changed this a few times already. Message the seller instead.' })
+    o.buyerPaid = { at: Date.now(), code, times }
+    const amount = `$${Number(o.total).toFixed(2)}`
+    postOrderMessage(req.seller, o, before
+      ? `EcoCash code for my ${amount} payment: ${code}` // not "I've paid" again: it's one payment
+      : `✅ I’ve paid ${amount} for this order.${code ? `\nEcoCash code: ${code}` : ''}\nPlease check your EcoCash and confirm.`)
+    await save()
+  }
+  const shop = findSellerById(o.sellerId)
+  res.json({
+    status: o.status,
+    buyerPaid: o.buyerPaid || null,
+    whatsappUrl: shop && hasShop(shop) && !o.shopDeleted ? buildWhatsappLink(shop, o) : null,
+  })
+})
+
+// Buyer ↔ shop messages (the Inbox tab).
+mountChat(app)
 
 // ── Verification (seller submits an ID card) ─────────────────────────────────
 const ID_TYPES = { student: 'Student ID card', national: 'National ID card' }
@@ -529,13 +581,18 @@ app.delete('/api/me', requireAuth, async (req, res) => {
     // not who it was.
     if (o.buyerId === s.id) {
       o.customer = { name: 'Removed', phone: '', address: '', note: '' }
+      if (o.buyerPaid) o.buyerPaid = { at: o.buyerPaid.at, code: '' }
       delete o.buyerId
     }
   }
 
+  // Their conversations go too, for both sides: a chat can't outlive one of
+  // the two people in it.
+  const chats = deleteConversationsFor(s.id)
+
   sellers().splice(sellers().indexOf(s), 1)
   await save()
-  console.log(`Account deleted: ${s.slug || '(buyer account)'} (${myProducts.length} products removed)`)
+  console.log(`Account deleted: ${s.slug || '(buyer account)'} (${myProducts.length} products, ${chats} conversations removed)`)
   res.json({ deleted: true })
 })
 
@@ -546,6 +603,11 @@ app.get('/api/me/products', requireAuth, requireShop, (req, res) => {
 app.post('/api/me/products', requireAuth, requireShop, async (req, res) => {
   const { name, description = '', price, category = 'General', emoji = '🛍️', image = '', type = 'product' } = req.body || {}
   if (!clip(name, 120) || price === undefined || price === '') return res.status(400).json({ error: 'Name and price are required.' })
+  const kind = type === 'service' ? 'service' : 'product'
+  const campuses = cleanCampuses(req.body.campuses)
+  if (!campuses.length) return res.status(400).json({ error: CAMPUS_REQUIRED })
+  const delivery = cleanDelivery(req.body.delivery, kind)
+  if (!delivery.length) return res.status(400).json({ error: deliveryRequired(kind) })
 
   const mod = await moderateListing({ name, description, category })
   if (!mod.allowed) {
@@ -557,7 +619,7 @@ app.post('/api/me/products', requireAuth, requireShop, async (req, res) => {
     name: clip(name, 120), description: clip(description, 1000),
     price: Math.max(0, Number(price) || 0), category: clip(category, 40) || 'General',
     emoji: clip(emoji, 16) || '🛍️', image: safeImageUrl(image),
-    type: type === 'service' ? 'service' : 'product',
+    type: kind, campuses, delivery,
     available: true, createdAt: Date.now(),
   }
   products().push(product)
@@ -583,6 +645,15 @@ app.put('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
   if (!p) return res.status(404).json({ error: 'Product not found.' })
   const b = req.body || {}
 
+  // Where and how: if sent, they can't be emptied. (Older app versions don't
+  // send them, and keep what's stored.) Switching between product and service
+  // keeps only the delivery options that still make sense.
+  const kind = b.type !== undefined ? (b.type === 'service' ? 'service' : 'product') : (p.type === 'service' ? 'service' : 'product')
+  const campuses = b.campuses !== undefined ? cleanCampuses(b.campuses) : null
+  if (campuses && !campuses.length) return res.status(400).json({ error: CAMPUS_REQUIRED })
+  const delivery = b.delivery !== undefined || b.type !== undefined ? cleanDelivery(b.delivery !== undefined ? b.delivery : p.delivery, kind) : null
+  if (b.delivery !== undefined && !delivery.length) return res.status(400).json({ error: deliveryRequired(kind) })
+
   // Moderate the merged text fields before mutating the stored product.
   if (b.name !== undefined || b.description !== undefined || b.category !== undefined) {
     const mod = await moderateListing({
@@ -602,7 +673,9 @@ app.put('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
   if (b.category !== undefined) p.category = clip(b.category, 40) || 'General'
   if (b.emoji !== undefined) p.emoji = clip(b.emoji, 16) || '🛍️'
   if (b.image !== undefined) p.image = safeImageUrl(b.image)
-  if (b.type !== undefined) p.type = b.type === 'service' ? 'service' : 'product'
+  if (b.type !== undefined) p.type = kind
+  if (campuses) p.campuses = campuses
+  if (delivery) p.delivery = delivery
   if (b.available !== undefined) p.available = Boolean(b.available)
   await save()
   res.json({ product: p })
@@ -647,6 +720,12 @@ const OPERATOR_WHATSAPP = process.env.OPERATOR_WHATSAPP || ''
 
 // Public, no login: what the app needs before anyone has an account — e.g. the
 // "No email? Message us on WhatsApp" link on the password-reset screen.
+// Campuses for the pickers and labels, and the delivery options' names.
+app.get('/api/campuses', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=3600')
+  res.json({ campuses: CAMPUSES, delivery: DELIVERY, feeMethods: FEE_METHODS, addressMethods: ADDRESS_METHODS })
+})
+
 app.get('/api/info', (req, res) => {
   res.json({ operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE, trialDays: TRIAL_DAYS })
 })
@@ -768,7 +847,7 @@ app.post('/api/admin/suspend', adminLimiter, requireAdmin, async (req, res) => {
   if (!seller) return res.status(404).json({ error: 'Seller not found.' })
   seller.suspended = true
   await save()
-  console.warn(`Seller suspended: ${seller.slug}`)
+  console.warn(`Account suspended: ${seller.slug || '(buyer account)'}`)
   res.json({ email: seller.email, live: isStoreLive(seller) })
 })
 
@@ -819,6 +898,7 @@ app.get('/api/sellers', (req, res) => {
         items: mine.slice(0, 40).map((p) => String(p.name || '').slice(0, 60)),
         sample: mine.slice(0, 3).map((p) => p.emoji),
         cover: (mine.find((p) => p.image) || {}).image || null,
+        campuses: [...new Set(mine.flatMap((p) => p.campuses || []))].slice(0, 10),
       }
     })
     .sort((a, b) => a.businessName.localeCompare(b.businessName))
@@ -851,7 +931,7 @@ app.get('/api/products', (req, res) => {
   for (const p of products()) {
     const s = live.get(p.sellerId)
     if (!s || p.available === false) continue
-    list.push({ ...publicProduct(p), ordered: counts.get(p.id) || 0, createdAt: p.createdAt || 0, shop: shopSummary(s) })
+    list.push({ ...publicProduct(p), ordered: counts.get(p.id) || 0, shop: shopSummary(s) })
   }
   // Photos first (a wall of emoji tiles looks empty), then newest.
   list.sort((a, b) => (Number(Boolean(b.image)) - Number(Boolean(a.image))) || (b.createdAt - a.createdAt))
@@ -923,11 +1003,27 @@ app.post('/api/store/:slug/order', costlyLimiter, optionalAuth, async (req, res)
     if (!p || p.available === false) return res.status(400).json({ error: 'An item is no longer available.' })
     lineItems.push({ id, name: p.name, price: p.price, qty: Math.max(1, Math.min(50, parseInt(qty, 10) || 1)) })
   }
+  // How the buyer gets it: one of the ways these items are offered. Apps from
+  // before this existed don't send it, and pay the shop's fee as they always did.
+  const offered = new Set(items.flatMap((item) => byId[item.id]?.delivery || []))
+  let fulfilment = null
+  if (body.fulfilment !== undefined && body.fulfilment !== null && body.fulfilment !== '') {
+    const f = String(body.fulfilment)
+    if (!Object.hasOwn(DELIVERY.product, f) || (offered.size && !offered.has(f))) {
+      return res.status(400).json({ error: 'Choose how you want to get your order.' })
+    }
+    fulfilment = f
+  }
+  if (fulfilment && ADDRESS_METHODS.includes(fulfilment) && !cust.address) {
+    return res.status(400).json({ error: 'Tell the seller where to deliver.' })
+  }
+  const shopFee = Number(s.deliveryFee) || 0
+  const deliveryFee = fulfilment ? (FEE_METHODS.includes(fulfilment) ? shopFee : 0) : shopFee
   const subtotal = lineItems.reduce((sum, i) => sum + i.price * i.qty, 0)
-  const total = +(subtotal + (Number(s.deliveryFee) || 0)).toFixed(2)
+  const total = +(subtotal + deliveryFee).toFixed(2)
   const reference = `ORD-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
 
-  const order = { id: newId(), sellerId: s.id, reference, items: lineItems, customer: cust, total, status: 'pending', createdAt: Date.now() }
+  const order = { id: newId(), sellerId: s.id, reference, items: lineItems, customer: cust, fulfilment, deliveryFee, total, status: 'pending', createdAt: Date.now() }
   const buyer = req.seller
   if (buyer) {
     order.buyerId = buyer.id
@@ -939,8 +1035,11 @@ app.post('/api/store/:slug/order', costlyLimiter, optionalAuth, async (req, res)
   await save()
 
   res.json({
+    id: buyer ? order.id : undefined, // lets the app come back to "I've paid"
     reference,
     total,
+    fulfilment,
+    deliveryFee,
     ecocashNumber: s.ecocashNumber || '',
     ecocashName: s.ecocashName || '',
     whatsappUrl: buildWhatsappLink(s, order),
@@ -1118,8 +1217,8 @@ function sendMarketPage(res, { title, description, image, path: pagePath, status
 // The home page: every item from every open shop. Served at / too, so the bare
 // domain someone types (or a keep-alive monitor pings) shows the marketplace.
 const homePage = (req, res) => sendMarketPage(res, {
-  title: 'EarnOnCampus — buy from students on campus',
-  description: 'Food, thrift, printing, tutoring and more from students on campus. Order online, pay with EcoCash.',
+  title: 'EarnOnCampus — buy and sell on campus',
+  description: 'Food, thrift, printing, tutoring and more from students and local sellers on campus. Order online, pay with EcoCash.',
   path: '/shops',
 })
 app.get('/', homePage)

@@ -1,21 +1,25 @@
 import { useEffect, useState } from 'react'
-import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, View, StyleSheet } from 'react-native'
+import { Alert, KeyboardAvoidingView, Linking, Pressable, ScrollView, View, StyleSheet } from 'react-native'
+import { useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from '../api'
 import { useAuth } from '../auth'
+import { planLine, usePlan } from '../plan'
 import { Button, Field, Text } from '../ui'
-import { colors, space } from '../theme'
+import { colors, radius, space } from '../theme'
 
 // One account for buying and selling. The same screen signs people in from the
-// Sell tab, from checkout and from the You tab; only the wording changes.
-//   intent:   'sell' | 'checkout' | 'account'
+// "Start selling" page, checkout and the You tab; only the wording changes.
+// Signing up from the You tab also asks whether you're buying or selling too:
+// sellers go straight on to register their shop, buyers never see that side.
+//   intent:   'sell' | 'checkout' | 'account' | 'messages'
 //   embedded: drawn under another header (a modal or the You tab), so no
 //             status-bar padding of its own
 // modes: login | register | forgot | reset
 const COPY = {
   sell: {
-    register: ['Start selling.', 'Create your free account, then set up your shop in a minute. Customers order and pay you with EcoCash.'],
-    login: ['Welcome back.', 'Log in to manage your shop.'],
+    register: ['First, your account.', 'Then you’ll name your shop. Students and non-students are welcome.'],
+    login: ['Welcome back.', 'Log in, then open your shop or carry on with the one you have.'],
   },
   checkout: {
     register: ['Almost there.', 'Create a free account to place your order. Your orders are saved, so you can always find them again.'],
@@ -25,12 +29,19 @@ const COPY = {
     register: ['Your account.', 'Sign up to keep track of everything you order on campus.'],
     login: ['Welcome back.', 'Log in to see your orders.'],
   },
+  messages: {
+    register: ['Message sellers.', 'Create a free account to ask sellers about anything they sell, right here in the app. Your phone number stays private.'],
+    login: ['Welcome back.', 'Log in to see your messages.'],
+  },
 }
 
 export default function AuthScreen({ intent = 'sell', embedded = false }) {
   const insets = useSafeAreaInsets()
   const { login, register, forgotPassword, resetPassword } = useAuth()
+  const navigation = useNavigation()
+  const plan = usePlan()
   const [mode, setMode] = useState(intent === 'account' ? 'login' : 'register')
+  const [selling, setSelling] = useState(false) // only asked when intent is 'account'
   const [form, setForm] = useState({ name: '', email: '', password: '', code: '', newPassword: '' })
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -59,7 +70,10 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
   const submit = async () => {
     setError(null); setNotice(null); setLoading(true)
     try {
-      if (mode === 'register') await register(form.name.trim(), form.email.trim(), form.password)
+      if (mode === 'register') {
+        await register(form.name.trim(), form.email.trim(), form.password)
+        if (intent === 'account' && selling) navigation.navigate('StartSelling')
+      }
       else if (mode === 'login') await login(form.email.trim(), form.password)
       else if (mode === 'forgot') {
         await forgotPassword(form.email.trim())
@@ -84,13 +98,18 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
   const cta = { register: 'Create account', login: 'Log in', forgot: 'Send code', reset: 'Reset password' }
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.bg }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView contentContainerStyle={[styles.wrap, { paddingTop: embedded ? space.xl : insets.top + space.xxl }]} keyboardShouldPersistTaps="handled">
         {embedded ? null : <Text variant="label" style={{ color: colors.muted }}>EarnOnCampus</Text>}
         <Text variant="title" style={{ marginTop: embedded ? 0 : space.sm }}>{title}</Text>
         <Text variant="body" style={{ marginTop: space.sm }}>{subtitle}</Text>
 
-        <View style={{ height: space.xxl }} />
+        {mode === 'register' && intent === 'account' ? (
+          <View style={styles.roles} accessibilityRole="radiogroup">
+            <Role on={!selling} onPress={() => setSelling(false)} title="Just buying" note="Order and message sellers" />
+            <Role on={selling} onPress={() => setSelling(true)} title="Buying and selling" note="Open a shop too" />
+          </View>
+        ) : <View style={{ height: space.xxl }} />}
 
         {mode === 'register' && (
           <Field label="Your name" value={form.name} onChangeText={set('name')} placeholder="e.g. Tariro Moyo" autoCapitalize="words" maxLength={80} />
@@ -127,14 +146,25 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
           </Link>
         )}
 
-        {mode === 'register' && intent === 'sell' && (
-          <Text variant="caption" center style={{ marginTop: space.xl }}>Selling is free for your first 14 days — no card needed.</Text>
-        )}
-        {mode === 'register' && intent !== 'sell' && (
-          <Text variant="caption" center style={{ marginTop: space.xl }}>One account for buying and, if you like, selling too.</Text>
-        )}
+        {mode === 'register' && (intent === 'sell' || (intent === 'account' && selling)) ? (
+          <Text variant="caption" center style={{ marginTop: space.xl }}>A shop is {planLine(plan).replace(/^F/, 'f')} Buying is free.</Text>
+        ) : mode === 'register' && intent === 'account' ? (
+          <Text variant="caption" center style={{ marginTop: space.xl }}>Buying is free. You can start selling later from this tab.</Text>
+        ) : null}
+        {mode === 'login' && intent === 'account' ? (
+          <Link onPress={() => navigation.navigate('StartSelling')}>Want to sell? Open a shop</Link>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
+  )
+}
+
+function Role({ on, onPress, title, note }) {
+  return (
+    <Pressable onPress={onPress} style={[styles.role, on && styles.roleOn]} accessibilityRole="radio" accessibilityState={{ selected: on }}>
+      <Text variant="bodyStrong">{title}</Text>
+      <Text variant="caption">{note}</Text>
+    </Pressable>
   )
 }
 
@@ -144,4 +174,7 @@ function Link({ onPress, children }) {
 
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: space.xl, paddingTop: space.huge, paddingBottom: space.xxl },
+  roles: { flexDirection: 'row', gap: space.sm, marginVertical: space.xl },
+  role: { flex: 1, borderWidth: 1, borderColor: colors.rule, borderRadius: radius.md, backgroundColor: colors.surface, padding: space.md },
+  roleOn: { borderColor: colors.ink, backgroundColor: '#FFFCF5' },
 })

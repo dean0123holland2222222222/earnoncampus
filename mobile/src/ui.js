@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { ActivityIndicator, Pressable, Text as RNText, TextInput, View, StyleSheet } from 'react-native'
+import { useEffect, useState } from 'react'
+import { ActivityIndicator, Keyboard, Pressable, Text as RNText, TextInput, View, StyleSheet } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { PressScale } from './motion'
 import { colors, type, space, radius, hairline } from './theme'
 
 // ── Text ─────────────────────────────────────────────────────────────────────
@@ -29,20 +31,21 @@ const VARIANTS = {
 export function Button({ title, onPress, loading, disabled, variant = 'primary', style, textStyle }) {
   const v = VARIANTS[variant] || VARIANTS.primary
   return (
-    <Pressable
+    <PressScale
       onPress={onPress}
       disabled={disabled || loading}
-      style={({ pressed }) => [
+      accessibilityRole="button"
+      style={[
         styles.btn,
         { backgroundColor: v.bg, borderColor: v.border, borderWidth: v.border === 'transparent' ? 0 : 1 },
-        (pressed || disabled) && { opacity: 0.55 },
+        disabled && { opacity: 0.55 },
         style,
       ]}
     >
       {loading
         ? <ActivityIndicator color={v.fg} />
         : <Text variant="button" style={[{ color: v.fg }, textStyle]}>{title}</Text>}
-    </Pressable>
+    </PressScale>
   )
 }
 
@@ -62,6 +65,31 @@ export function Field({ label, style, onFocus, onBlur, ...props }) {
       />
     </View>
   )
+}
+
+// ── Sheet header ── the dark band on top of a full-screen sheet ──────────────
+export function SheetHeader({ title, subtitle, onClose }) {
+  const insets = useSafeAreaInsets()
+  return (
+    <View style={[styles.sheetHead, { paddingTop: insets.top + space.md }]}>
+      <View style={{ flex: 1, marginRight: space.md }}>
+        <RNText style={styles.sheetTitle} numberOfLines={1}>{title}</RNText>
+        {subtitle ? <RNText style={styles.sheetSub} numberOfLines={1}>{subtitle}</RNText> : null}
+      </View>
+      <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close"><RNText style={styles.sheetClose}>✕</RNText></Pressable>
+    </View>
+  )
+}
+
+// Is the keyboard up? Then the space kept for the phone's own bottom bar can go.
+export function useKeyboardOpen() {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setOpen(true))
+    const hide = Keyboard.addListener('keyboardDidHide', () => setOpen(false))
+    return () => { show.remove(); hide.remove() }
+  }, [])
+  return open
 }
 
 // ── Price ── store-style: small "$" and cents, big whole dollars ─────────────
@@ -108,6 +136,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
     borderBottomWidth: 1,
   },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingBottom: space.md, backgroundColor: colors.head },
+  sheetTitle: { fontFamily: 'Inter_600SemiBold', fontSize: 18, lineHeight: 24, color: colors.onHead },
+  sheetSub: { fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 18, color: '#CFC7C0' },
+  sheetClose: { fontSize: 18, color: colors.onHead },
   divider: { height: hairline.width, backgroundColor: colors.hairline },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: hairline.width, borderColor: colors.hairline, padding: space.lg },
 })

@@ -1,6 +1,6 @@
 # EarnOnCampus 🎓
 
-**A campus marketplace for student sellers in Zimbabwe.** Sellers create a shop,
+**A campus marketplace in Zimbabwe, for students and anyone who sells to them.** Sellers create a shop,
 list products and services, and get paid **directly via EcoCash** — the app shows
 the buyer the seller's own EcoCash number and hands the order off to the seller's
 **WhatsApp**. EarnOnCampus never touches the money. The platform earns from a
