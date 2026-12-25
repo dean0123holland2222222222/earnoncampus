@@ -758,6 +758,9 @@ export function DeleteAccountModal({ visible, onClose }) {
 }
 
 // ── Plan / subscription (seller pays the platform) ──────────────────────────
+// Status only. Google Play doesn't let an app tell people to pay for a digital
+// subscription outside Play Billing, so nothing here may say how or where to
+// pay: no EcoCash number, no "send proof". That happens outside the app.
 function PlanPanel() {
   const { seller } = useAuth()
   const [info, setInfo] = useState(null)
@@ -768,15 +771,7 @@ function PlanPanel() {
   useEffect(() => { load() }, [load])
 
   const price = info ? money(info.price) : '$5'
-  const ecocash = info?.ecocashNumber
   const opWhatsapp = info?.operatorWhatsapp
-
-  const sendProof = () => {
-    if (!opWhatsapp) return
-    const msg = `Hi, I've paid ${price} for my EarnOnCampus seller subscription.\nShop: ${seller.businessName}\nMy email: ${seller.email}\n(Proof of payment attached.)`
-    Linking.openURL(`https://wa.me/${opWhatsapp}?text=${encodeURIComponent(msg)}`)
-      .catch(() => Alert.alert('WhatsApp not available', `Send your proof of payment to +${opWhatsapp} on WhatsApp.`))
-  }
 
   const expires = info?.planExpiresAt || seller.planExpiresAt
   const paid = expires && expires > Date.now()
@@ -789,12 +784,12 @@ function PlanPanel() {
 
   const contactUs = () => {
     if (!opWhatsapp) return
-    const msg = `Hi, my EarnOnCampus shop "${seller.businessName}" (${seller.email}) has been suspended. Can you tell me why?`
+    const shop = `my EarnOnCampus shop "${seller.businessName}" (${seller.email})`
+    const msg = suspended ? `Hi, ${shop} has been suspended. Can you tell me why?` : `Hi, I have a question about ${shop}.`
     Linking.openURL(`https://wa.me/${opWhatsapp}?text=${encodeURIComponent(msg)}`).catch(() => {})
   }
 
-  // Suspension is a moderation decision, so it must not show the pay box:
-  // paying would not bring the shop back.
+  // Suspension is a moderation decision, not a lapsed plan, so it gets its own page.
   if (suspended) {
     return (
       <ScrollView contentContainerStyle={{ padding: 16 }}>
@@ -817,35 +812,22 @@ function PlanPanel() {
         <Text style={[styles.bigStatus, { color: live ? colors.success : colors.danger }]}>
           {live
             ? `Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left`
-            : blockedOnId ? 'Paid · shop hidden' : 'Inactive'}
+            : blockedOnId ? 'Active · shop hidden' : 'Ended'}
         </Text>
         <Text style={styles.muted}>
           {live
             ? 'Your shop is visible in the marketplace and can take orders.'
             : blockedOnId
-              ? 'Your plan is paid, but buyers can’t see your shop until your ID is verified. Upload it in Settings → Verification.'
-              : 'Your shop is hidden until your subscription is active.'}
+              ? 'Your plan is active, but buyers can’t see your shop until your ID is verified. Upload it in Settings → Verification.'
+              : 'Your plan has ended, so buyers can’t see your shop. Your products and orders are saved, and you can still buy.'}
         </Text>
       </Card>
 
       <Card style={{ marginTop: 12 }}>
-        <Text style={styles.itemName}>EarnOnCampus Seller — {price}/month</Text>
-        <Text style={[styles.muted, { marginTop: 4 }]}>Keep your shop live, unlimited products, orders to WhatsApp.</Text>
-
-        {ecocash ? (
-          <>
-            <Text style={[styles.muted, { marginTop: 12 }]}>To activate, send {price} via EcoCash to:</Text>
-            <View style={styles.payBox}>
-              <Text style={styles.payNum}>{ecocash}</Text>
-            </View>
-            <Button title="Send proof on WhatsApp" variant="success" onPress={sendProof} style={{ marginTop: space.sm }} />
-            <Text style={[styles.muted, { marginTop: 8, fontSize: 12 }]}>
-              After we confirm your payment, your shop is activated for a month.
-            </Text>
-          </>
-        ) : (
-          <Text style={[styles.muted, { marginTop: 12 }]}>Subscriptions aren’t set up yet. Check back soon.</Text>
-        )}
+        <Text style={styles.itemName}>EarnOnCampus Seller — {price} a month</Text>
+        <Text style={[styles.muted, { marginTop: 4 }]}>Keeps your shop live, with unlimited products and orders to your WhatsApp.</Text>
+        <Text style={[styles.muted, { marginTop: 12 }]}>Plans aren’t sold in the app, and nothing is charged automatically.</Text>
+        {opWhatsapp ? <Button title="Get help" variant="quiet" onPress={contactUs} style={{ marginTop: space.md }} /> : null}
       </Card>
     </ScrollView>
   )
@@ -926,6 +908,4 @@ const styles = StyleSheet.create({
   stepTxt: { fontFamily: SANS, color: colors.ink, fontSize: 14, flex: 1, lineHeight: 20 },
   stepTxtDone: { color: colors.muted, textDecorationLine: 'line-through' },
   bigStatus: { fontFamily: SERIF, fontSize: 22, letterSpacing: -0.3, color: colors.ink, marginBottom: space.xs },
-  payBox: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline, paddingVertical: space.lg, alignItems: 'center', marginVertical: space.md },
-  payNum: { fontFamily: SERIF, fontSize: 30, color: colors.ink, letterSpacing: 0.5 },
 })
