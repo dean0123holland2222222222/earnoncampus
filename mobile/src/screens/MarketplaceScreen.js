@@ -7,6 +7,7 @@ import { api } from '../api'
 import { useAuth } from '../auth'
 import { CampusPicker, campusName, useCampuses } from '../campuses'
 import { distanceKm } from '../geo'
+import { searchItems } from '../search'
 import { PressScale } from '../motion'
 import { CardSkeletons, CategoryStrip, InfoStrip, Photo, ProductCard, StoreHeader, storeStyles } from '../store-ui'
 import { colors, radius, space } from '../theme'
@@ -88,13 +89,15 @@ export default function MarketplaceScreen({ navigation, route }) {
     })()
   }, [])
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
+  // The campus and category narrow the list; the search then ranks what's left
+  // (search.js: typos, any word order, Shona and Ndebele, "under $3"). The
+  // narrowed list only changes with the campus, category or location, so the
+  // search can reuse its index while the buyer types.
+  const narrowed = useMemo(() => {
     let list = products.filter((p) => {
       if (campus && !(p.campuses || []).includes(campus)) return false
       if (cat && p.category !== cat && p.shop.category !== cat) return false
-      if (!q) return true
-      return [p.name, p.description, p.category, p.shop.name].some((t) => String(t || '').toLowerCase().includes(q))
+      return true
     })
     if (loc) {
       list = list
@@ -102,7 +105,8 @@ export default function MarketplaceScreen({ navigation, route }) {
         .sort((a, b) => (a._dist ?? Infinity) - (b._dist ?? Infinity))
     }
     return list
-  }, [products, query, cat, loc, campus])
+  }, [products, cat, loc, campus])
+  const { items: filtered, partial } = useMemo(() => searchItems(narrowed, query), [narrowed, query])
 
   // Campuses that have something on sale, with how many items each.
   const campusCounts = useMemo(() => {
@@ -115,7 +119,7 @@ export default function MarketplaceScreen({ navigation, route }) {
   const cardWidth = Math.floor((width - PAD * 2 - GAP) / 2)
   const searching = Boolean(query.trim() || cat)
   const where = campus || 'campus'
-  const title = query.trim() ? `Results for “${query.trim()}”` : cat || (loc && !campus ? 'Near you on campus' : `Everything at ${where}`)
+  const title = query.trim() ? `${partial ? 'Close matches for' : 'Results for'} “${query.trim()}”` : cat || (loc && !campus ? 'Near you on campus' : `Everything at ${where}`)
 
   const openProduct = useCallback((p) => navigation.navigate('Product', { id: p.id }), [navigation])
   const openShop = useCallback((slug) => navigation.navigate('Store', { slug }), [navigation])

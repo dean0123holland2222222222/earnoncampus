@@ -4,12 +4,27 @@ import Anthropic from '@anthropic-ai/sdk'
 //   1. moderate a listing before it goes live
 //   2. draft a listing description + category from a name
 // If ANTHROPIC_API_KEY is unset, both degrade gracefully (moderation fails open,
-// suggestion returns null) so the app runs fine without AI configured.
+// no suggestion) so the app runs fine without AI configured.
 
-const client = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null
+// A seller is waiting on these, so don't let one hang: 12 s a try, one retry.
+const client = process.env.ANTHROPIC_API_KEY ? new Anthropic({ timeout: 12_000, maxRetries: 1 }) : null
 const MODEL = 'claude-haiku-4-5'
 
 export const aiEnabled = () => Boolean(client)
+
+// Why a call failed, in one word, so the app and the admin page can say what
+// to do instead of blaming the seller's wording.
+function problemOf(err) {
+  if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return 'key'
+  if (err instanceof Anthropic.NotFoundError) return 'model'
+  if (err instanceof Anthropic.RateLimitError) return 'busy'
+  if (err instanceof Anthropic.APIConnectionError) return 'unreachable'
+  if (err instanceof Anthropic.APIError) return err.status === 402 ? 'credit' : err.status >= 500 ? 'unavailable' : 'request'
+  return 'unreadable' // the reply wasn't the JSON we asked for
+}
+function logFailure(where, err) {
+  console.error(`${where} failed (${problemOf(err)}${err?.status ? ', HTTP ' + err.status : ''}): ${err?.message}`)
+}
 
 // Pull the first {...} JSON object out of a model reply and parse it.
 function parseJson(res) {
@@ -41,14 +56,17 @@ export async function moderateListing({ name = '', description = '', category = 
     const json = parseJson(res)
     return { allowed: json.allowed !== false, reason: json.reason || '' }
   } catch (err) {
-    console.error('moderateListing error:', err.message)
+    logFailure('moderateListing', err)
     return { allowed: true, reason: 'ai-error' } // don't block sellers on an outage; report/admin is the backstop
   }
 }
 
-// Returns { description, category } | null.
+// Returns { suggestion: { description, category } | null, problem }, where
+// problem is null on success, 'off' without a key, 'empty' when the model had
+// nothing usable, or a word from problemOf().
 export async function suggestListing({ name = '', categories = [] }) {
-  if (!client || !name.trim()) return null
+  if (!client) return { suggestion: null, problem: 'off' }
+  if (!name.trim()) return { suggestion: null, problem: 'empty' }
   try {
     const res = await client.messages.create({
       model: MODEL,
@@ -61,11 +79,23 @@ export async function suggestListing({ name = '', categories = [] }) {
       messages: [{ role: 'user', content: name.trim() }],
     })
     const json = parseJson(res)
-    if (!json.description) return null
+    if (!json.description) return { suggestion: null, problem: 'empty' }
     const category = categories.includes(json.category) ? json.category : null
-    return { description: String(json.description).slice(0, 200), category }
+    return { suggestion: { description: String(json.description).slice(0, 200), category }, problem: null }
   } catch (err) {
-    console.error('suggestListing error:', err.message)
-    return null
+    logFailure('suggestListing', err)
+    return { suggestion: null, problem: problemOf(err) }
+  }
+}
+
+// For the admin page: one tiny real call, to show whether the key works.
+export async function checkAi() {
+  if (!client) return { ok: false, problem: 'off', model: MODEL }
+  try {
+    await client.messages.create({ model: MODEL, max_tokens: 5, messages: [{ role: 'user', content: 'Reply with OK.' }] })
+    return { ok: true, problem: null, model: MODEL }
+  } catch (err) {
+    logFailure('checkAi', err)
+    return { ok: false, problem: problemOf(err), status: err?.status || null, detail: String(err?.message || '').slice(0, 300), model: MODEL }
   }
 }

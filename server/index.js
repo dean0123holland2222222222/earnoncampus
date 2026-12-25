@@ -13,7 +13,7 @@ import {
   productsForSeller, ordersForSeller, isStoreLive, trialEndsAt, isVerified, hasShop,
 } from './db.js'
 import { hashPassword, verifyPassword, signToken, requireAuth, optionalAuth, publicSeller } from './auth.js'
-import { moderateListing, suggestListing, aiEnabled } from './ai.js'
+import { moderateListing, suggestListing, aiEnabled, checkAi } from './ai.js'
 import { mountChat, deleteConversationsFor, postOrderMessage } from './chat.js'
 import { CAMPUSES, DELIVERY, FEE_METHODS, ADDRESS_METHODS, cleanCampuses, cleanDelivery, deliveryLabel } from './campuses.js'
 
@@ -681,13 +681,19 @@ app.put('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
   res.json({ product: p })
 })
 
-// AI: draft a description + category from a product name. Returns {} if AI is off.
+// AI: draft a description + category from a product name. `problem` says why
+// there's no suggestion (off, key, credit, busy, unreachable, empty…).
 app.post('/api/me/assist', costlyLimiter, requireAuth, requireShop, async (req, res) => {
   const name = String(req.body?.name || '').trim()
   if (!name) return res.status(400).json({ error: 'Enter a name first.' })
   const categories = Array.isArray(req.body?.categories) && req.body.categories.length ? req.body.categories : DEFAULT_CATEGORIES
-  const suggestion = await suggestListing({ name, categories })
-  res.json({ suggestion, enabled: aiEnabled() })
+  const { suggestion, problem } = await suggestListing({ name, categories })
+  res.json({ suggestion, enabled: aiEnabled(), problem })
+})
+
+// Admin: is the AI helper working? Makes one tiny real call.
+app.post('/api/admin/ai-check', adminLimiter, requireAdmin, async (req, res) => {
+  res.json(await checkAi())
 })
 
 app.delete('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
@@ -727,7 +733,7 @@ app.get('/api/campuses', (req, res) => {
 })
 
 app.get('/api/info', (req, res) => {
-  res.json({ operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE, trialDays: TRIAL_DAYS })
+  res.json({ operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE, trialDays: TRIAL_DAYS, aiHelper: aiEnabled() })
 })
 
 app.get('/api/me/subscription', requireAuth, requireShop, (req, res) => {
@@ -1175,6 +1181,10 @@ const marketTemplate = fs.readFileSync(path.join(webDir, 'market.html'), 'utf8')
 // the page never links to a store listing that doesn't exist yet.
 const APP_DOWNLOAD_URL = process.env.APP_DOWNLOAD_URL || ''
 
+// The web shop searches with the app's own search code, so both find the same
+// things (typos, Shona and Ndebele words, "under $3").
+const searchScript = path.join(__dirname, '..', 'mobile', 'src', 'search.js')
+app.get('/web/search.js', (req, res) => res.sendFile(searchScript, { maxAge: '1h' }))
 app.use('/web', express.static(webDir, { index: false, maxAge: '1h' }))
 // Privacy policy + account deletion, served from the same deploy so the app's
 // links work without a separate GitHub Pages step.

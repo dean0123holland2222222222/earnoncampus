@@ -247,16 +247,24 @@ function ProductModal({ product, defaults, onClose, onSaved }) {
   const [error, setError] = useState(null)
   const isService = form.type === 'service'
 
+  // The AI button only shows when the server has AI switched on.
+  const [aiOn, setAiOn] = useState(true)
+  useEffect(() => { api('/info').then((i) => { if (i.aiHelper === false) setAiOn(false) }).catch(() => {}) }, [])
+
+  // The AI's answer shows right under its button, where the seller is looking.
+  // (Shown at the bottom of the form, it looked like the button did nothing.)
+  const [aiNote, setAiNote] = useState(null)
   const assist = async () => {
-    setError(null)
-    if (!form.name.trim()) { setError('Type a name first, then tap Write with AI.'); return }
+    setAiNote(null)
+    if (!form.name.trim()) { setAiNote({ text: 'Type a name first, then tap Write with AI.' }); return }
     setAiBusy(true)
     try {
-      const { suggestion, enabled } = await api('/me/assist', { method: 'POST', auth: true, body: { name: form.name, categories: CATEGORY_KEYS } })
-      if (!enabled) { setError('AI isn’t set up yet — fill the details in manually.'); return }
-      if (suggestion) setForm((f) => ({ ...f, description: suggestion.description || f.description, category: suggestion.category || f.category }))
-      else setError('Couldn’t generate a suggestion. Try a clearer name.')
-    } catch (e) { setError(e.message) } finally { setAiBusy(false) }
+      const { suggestion, enabled, problem } = await api('/me/assist', { method: 'POST', auth: true, body: { name: form.name, categories: CATEGORY_KEYS } })
+      if (suggestion?.description) {
+        setForm((f) => ({ ...f, description: suggestion.description, category: suggestion.category || f.category }))
+        setAiNote({ ok: true, text: 'Written by AI. Check it, change anything that isn’t right, then save.' })
+      } else setAiNote({ text: AI_PROBLEMS[enabled === false ? 'off' : problem] || AI_PROBLEMS.empty })
+    } catch (e) { setAiNote({ text: e.message }) } finally { setAiBusy(false) }
   }
 
   useEffect(() => {
@@ -358,9 +366,13 @@ function ProductModal({ product, defaults, onClose, onSaved }) {
           ) : null}
 
           <Field label="Name" value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} placeholder={isService ? 'Maths tutoring (1hr)' : 'Beef burger'} />
-          <Pressable onPress={assist} disabled={aiBusy} style={styles.aiBtn}>
-            <Text style={styles.aiBtnTxt}>{aiBusy ? 'Writing…' : 'Write description with AI'}</Text>
-          </Pressable>
+          {aiOn ? (
+            <Pressable onPress={assist} disabled={aiBusy} style={styles.aiBtn} accessibilityRole="button">
+              <Text style={styles.aiBtnTxt}>{aiBusy ? 'Writing…' : 'Write description with AI'}</Text>
+            </Pressable>
+          ) : null}
+          {aiNote ? <Text style={[styles.aiNote, !aiNote.ok && { color: colors.danger }]} accessibilityLiveRegion="polite">{aiNote.text}</Text> : null}
+          <Field label="Description" value={form.description} onChangeText={(v) => setForm({ ...form, description: v })} placeholder={isService ? 'One hour, any first-year maths topic' : 'Juicy beef with chips'} multiline style={styles.descBox} />
           <Field label={isService ? 'Price from (USD)' : 'Price (USD)'} value={form.price} onChangeText={(v) => setForm({ ...form, price: v.replace(/[^0-9.]/g, '') })} placeholder="3.50" keyboardType="decimal-pad" />
 
           <Text style={styles.fieldLabel}>{isService ? 'Which campus?' : 'Which campus can it be found at?'}</Text>
@@ -396,7 +408,6 @@ function ProductModal({ product, defaults, onClose, onSaved }) {
           })}
           <View style={{ height: space.lg }} />
 
-          <Field label="Description" value={form.description} onChangeText={(v) => setForm({ ...form, description: v })} placeholder="Juicy beef with chips" />
           <Field label="Category" value={form.category} onChangeText={(v) => setForm({ ...form, category: v })} placeholder="Mains" />
           <Field label="Emoji" value={form.emoji} onChangeText={(v) => setForm({ ...form, emoji: v })} placeholder="🍔" />
           {error ? <Text style={styles.err}>{error}</Text> : null}
@@ -757,6 +768,19 @@ export function DeleteAccountModal({ visible, onClose }) {
   )
 }
 
+// What to tell a seller when "Write description with AI" gives nothing back.
+// Problems on our side say so, rather than blaming the seller's wording.
+const OUR_SIDE = 'The AI helper isn’t working on our side right now. Write the description yourself for now.'
+const AI_PROBLEMS = {
+  off: 'The AI helper isn’t switched on yet. Write the description yourself for now.',
+  key: OUR_SIDE, model: OUR_SIDE, credit: OUR_SIDE, request: OUR_SIDE,
+  busy: 'The AI helper is busy. Try again in a minute.',
+  unreachable: 'Couldn’t reach the AI helper. Try again in a minute.',
+  unavailable: 'Couldn’t reach the AI helper. Try again in a minute.',
+  empty: 'Couldn’t write one for that name. Try a clearer name, like “Blue hoodie, size M”.',
+  unreadable: 'Couldn’t write one for that name. Try a clearer name, like “Blue hoodie, size M”.',
+}
+
 // ── Plan / subscription (seller pays the platform) ──────────────────────────
 // Status only. Google Play doesn't let an app tell people to pay for a digital
 // subscription outside Play Billing, so nothing here may say how or where to
@@ -889,6 +913,8 @@ const styles = StyleSheet.create({
   photo: { width: '100%', height: '100%' },
   aiBtn: { alignSelf: 'flex-start', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.accent, borderRadius: radius.pill, paddingVertical: 7, paddingHorizontal: 14, marginBottom: space.md, marginTop: -2 },
   aiBtnTxt: { fontFamily: SANS_SEMI, color: colors.accent, fontSize: 13 },
+  descBox: { minHeight: 72, lineHeight: 22, textAlignVertical: 'top' }, // room for the AI's sentence; grows past 3 lines on the phone
+  aiNote: { fontFamily: SANS, color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: -6, marginBottom: space.md },
   photoEmpty: { alignItems: 'center', gap: 6 },
   thumbImg: { width: 46, height: 46, borderRadius: radius.sm, marginRight: space.md, backgroundColor: colors.accentWash },
   locBtn: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.ink, borderRadius: radius.sm, paddingVertical: 12, alignItems: 'center', marginBottom: space.md },

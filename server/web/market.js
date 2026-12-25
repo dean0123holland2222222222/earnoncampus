@@ -306,19 +306,29 @@
         h('div', { class: 'sub' }, s.category || 'Shop'))))) : null
     let catNav = categoryStrip(cat, pick)
 
-    function matches(p) {
+    function inView(p) {
       if (campus && !(p.campuses || []).includes(campus)) return false
       if (cat && p.category !== cat && p.shop.category !== cat) return false
+      return true
+    }
+    // search.js (the app's own search, served at /web/search.js) understands
+    // typos, any word order, Shona and Ndebele, and "under $3". If it didn't
+    // load, plain text matching still works.
+    let narrowedFor = null
+    let narrowed = []
+    function find() {
+      const key = (campus || '') + '|' + (cat || '')
+      if (key !== narrowedFor) { narrowed = products.filter(inView); narrowedFor = key }
+      if (window.EOCSearch) return window.EOCSearch.searchItems(narrowed, q)
       const needle = q.trim().toLowerCase()
-      if (!needle) return true
-      return [p.name, p.description, p.category, p.shop.name].some((t) => String(t || '').toLowerCase().includes(needle))
+      return { items: narrowed.filter((p) => !needle || [p.name, p.description, p.category, p.shop.name].some((t) => String(t || '').toLowerCase().includes(needle))), partial: false }
     }
     function draw() {
-      const rows = products.filter(matches)
+      const { items: rows, partial } = find()
       grid.textContent = ''
       // The first rows are on screen at once: load those photos now, the rest as they scroll in.
       rows.forEach((p, i) => grid.append(productCard(p, p.shop, { eager: i < 6 })))
-      const label = q.trim() ? `Results for “${q.trim()}”` : cat || (campus ? `Everything at ${campus}` : 'Everything on campus')
+      const label = q.trim() ? `${partial ? 'Close matches for' : 'Results for'} “${q.trim()}”` : cat || (campus ? `Everything at ${campus}` : 'Everything on campus')
       title.textContent = ''
       title.append(label, h('small', null, plural(rows.length, 'item')))
       if (shopsBand) {

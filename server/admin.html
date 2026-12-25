@@ -213,8 +213,10 @@ async function renderSellers() {
     + '<div class="tile"><div class="n">'+active+'</div><div class="l">Live now</div></div>'
     + '<div class="tile"><div class="n">'+(Number(buyerAccounts)||0)+'</div><div class="l">Buyer accounts</div></div>'
     + '<div class="tile"><div class="n">'+money(collected30d)+'</div><div class="l">Collected (30 days)</div></div></div>';
-  app().innerHTML = chrome(summary + '<input id="q" placeholder="Search shops or email…" value="'+esc(query)+'" /><div style="height:12px"></div><div id="list"></div>');
+  const aiLine = '<div style="margin:0 0 14px"><button class="btn ghost" id="aicheck">Check AI helper</button> <span id="aires"></span></div>';
+  app().innerHTML = chrome(summary + aiLine + '<input id="q" placeholder="Search shops or email…" value="'+esc(query)+'" /><div style="height:12px"></div><div id="list"></div>');
   wire();
+  document.getElementById('aicheck').onclick = checkAi;
   const q = document.getElementById('q');
   q.oninput = () => { query = q.value; drawSellers(); q.focus(); };
   drawSellers();
@@ -262,6 +264,26 @@ async function issueResetCode(email) {
     const { code, expiresInMinutes } = await api('/api/admin/reset-code', { method:'POST', body: JSON.stringify({ email }) });
     prompt('Send this code to the seller on WhatsApp (valid '+expiresInMinutes+' min). In the app: Sell → Log in → Forgot password → "I already have a code".', code);
   } catch (e) { alert(e.message); }
+}
+
+// What each AI problem means, and what to do about it.
+const AI_ADVICE = {
+  off: 'Off: ANTHROPIC_API_KEY is not set on the server. Add it in Render → Environment, then redeploy.',
+  key: 'The API key was refused. Make a new key in the Claude Console and put it in ANTHROPIC_API_KEY on Render.',
+  credit: 'No API credit left. Add credit in the Claude Console under Billing.',
+  busy: 'A rate or spend limit was hit. Check the limits in the Claude Console, or try again later.',
+  model: 'This key can’t use the model. Check the key’s workspace in the Claude Console.',
+  unreachable: 'Couldn’t reach the AI service from the server. Try again in a minute.',
+  unavailable: 'The AI service had a problem. Try again in a minute.',
+  request: 'The AI service refused the request.',
+};
+async function checkAi() {
+  const out = document.getElementById('aires');
+  out.textContent = 'Checking…';
+  try {
+    const r = await api('/api/admin/ai-check', { method:'POST', body:'{}' });
+    out.textContent = r.ok ? '✅ Working (' + r.model + ')' : '❌ ' + (AI_ADVICE[r.problem] || 'Not working.') + (r.detail ? ' — ' + r.detail : '');
+  } catch (e) { out.textContent = '❌ ' + e.message; }
 }
 
 async function renderOrders() {
