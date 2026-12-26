@@ -43,7 +43,25 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | `OPERATOR_EMAIL` | optional — your email, to be notified when a seller submits an ID for review |
 | `APP_DOWNLOAD_URL` | optional — the Play Store link; once set, shop web pages show "Get the app" |
 | `ANTHROPIC_API_KEY` | optional — enables AI moderation + listing helper (Claude Haiku). Blank = AI off |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | optional — turns on **Continue with Google** (see below). Blank = the button stays hidden |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails. With Resend's default `onboarding@resend.dev` sender, mail only reaches **your own** Resend account email. Until you verify a domain, use **Admin → Sellers → Reset code** and send the code on WhatsApp |
+
+### Continue with Google (free)
+The server does the Google side itself, so this needs no Android fingerprints and
+works in Expo Go and the Play build alike.
+1. Go to **console.cloud.google.com** → create a project (e.g. "EarnOnCampus").
+2. **Google Auth Platform → Branding**: app name *EarnOnCampus*, your support email,
+   home page `https://earnoncampus.onrender.com`, privacy policy
+   `https://earnoncampus.onrender.com/legal/privacy.html`. If it asks for an
+   authorized domain, add `earnoncampus.onrender.com`.
+3. **Audience**: *External*, then **Publish app** (status *In production*). While it
+   says *Testing*, only the test users you list can sign in. The app asks only for
+   name and email, so publishing needs no Google review.
+4. **Clients → Create client** → type **Web application**. Under *Authorized redirect
+   URIs* add exactly `https://earnoncampus.onrender.com/api/auth/google/callback`.
+5. Copy the **Client ID** and **Client secret** into Render as `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET`, and save (Render redeploys). `/api/info` then shows
+   `"googleSignIn": true` and the button appears in the app.
 
 > Render free tier sleeps after ~15 min idle (first request then takes ~30s to wake).
 > **Keep it awake for free:** create a free monitor at **cron-job.org** or **uptimerobot.com**

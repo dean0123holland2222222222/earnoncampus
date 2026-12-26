@@ -91,6 +91,12 @@ listings and their photos, ID photo, chats; orders stay without names).
 - Passwords are **bcrypt-hashed**; password reset uses single-use, 15-minute,
   hashed 6-digit codes.
 - The admin key is compared in constant time and every rejected attempt is logged.
+- **Continue with Google** (`server/google.js`) runs on the server: the app opens
+  Google in a browser tab, the server swaps the code for the profile with the client
+  secret, and the app then collects its session with a one-time secret it kept, so the
+  token never passes through the browser or a deep link. Google linking to an existing
+  email drops that account's old password and signs out its phones, because sign-up
+  never checked the email (someone could have registered it first).
 
 ## Known limits
 

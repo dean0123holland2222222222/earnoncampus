@@ -19,7 +19,9 @@ export async function hashPassword(plain) {
   return bcrypt.hash(plain, 10)
 }
 
+// False, rather than a crash, for an account with no password (made with Google).
 export async function verifyPassword(plain, hash) {
+  if (!hash || typeof plain !== 'string') return false
   return bcrypt.compare(plain, hash)
 }
 
@@ -79,6 +81,9 @@ export function publicSeller(s) {
     // The person behind the account (prefills checkout); separate from the shop.
     name: s.name || '',
     phone: s.phone || '',
+    // How they sign in: an account made with Google may have no password.
+    hasPassword: Boolean(s.passwordHash),
+    google: Boolean(s.googleId),
     hasShop: Boolean(s.slug),
     slug: s.slug,
     businessName: s.businessName,

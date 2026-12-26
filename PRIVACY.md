@@ -10,6 +10,11 @@ how we use it. We keep this short and honest.
 
 **Your account (needed to order in the app, or to open a shop):**
 - Your name, email address and password (the password is stored only as a secure hash).
+- If you choose **Continue with Google**: Google tells us your name, your email address and an ID number for your
+  Google account, so the same Google account always opens the same EarnOnCampus account. We do not get your Google
+  password, contacts, files or anything else, and we do not post anything to your Google account. An account made
+  this way has no EarnOnCampus password unless you set one with "Forgot password?". If you use Google with an email
+  that already has an EarnOnCampus account, the two are joined and the old password stops working.
 - The phone number you give at checkout, so your next order is filled in for you.
 - Your order history: the orders you place in the app are saved to your account, so you can see them under **You → Your orders**.
 - Your messages: what you send and receive in the app's **Inbox**, with the time each was sent and, if you attach one, the item or order it is about.

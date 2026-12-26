@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Alert, KeyboardAvoidingView, Linking, Pressable, ScrollView, View, StyleSheet } from 'react-native'
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Pressable, ScrollView, View, StyleSheet } from 'react-native'
 import { useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { RULES_URL } from '../config'
+import { useGoogleSignIn } from '../google'
+import { PressScale } from '../motion'
 import { planLine, usePlan } from '../plan'
 import { Button, Field, Text } from '../ui'
 import { colors, radius, space } from '../theme'
@@ -38,7 +40,8 @@ const COPY = {
 
 export default function AuthScreen({ intent = 'sell', embedded = false }) {
   const insets = useSafeAreaInsets()
-  const { login, register, forgotPassword, resetPassword } = useAuth()
+  const { login, register, forgotPassword, resetPassword, googleLogin } = useAuth()
+  const googleOn = useGoogleSignIn()
   const navigation = useNavigation()
   const plan = usePlan()
   const [mode, setMode] = useState(intent === 'account' ? 'login' : 'register')
@@ -47,6 +50,7 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [googleBusy, setGoogleBusy] = useState(false)
 
   const [operatorWhatsapp, setOperatorWhatsapp] = useState('')
 
@@ -89,6 +93,25 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
     }
   }
 
+  // One tap for anyone with a Google account (most students have Gmail): no
+  // password to make up, and no email code that might not arrive.
+  const continueWithGoogle = async () => {
+    setError(null); setNotice(null); setGoogleBusy(true)
+    try {
+      const r = await googleLogin()
+      if (!r) return // closed the tab or cancelled: stay on this screen
+      if (r.linked) {
+        Alert.alert('You now sign in with Google', 'Your account is linked to Google, so your old password no longer works. To set a new one, tap “Forgot password?” on the log-in screen.')
+      }
+      if (intent === 'account' && mode === 'register' && selling) navigation.navigate('StartSelling')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setGoogleBusy(false)
+    }
+  }
+  const showGoogle = googleOn && (mode === 'login' || mode === 'register')
+
   const copy = COPY[intent] || COPY.sell
   const [title, subtitle] = {
     register: copy.register,
@@ -112,6 +135,36 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
           </View>
         ) : <View style={{ height: space.xxl }} />}
 
+        {showGoogle ? (
+          <>
+            <PressScale
+              onPress={continueWithGoogle}
+              disabled={googleBusy || loading}
+              style={styles.google}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+            >
+              {googleBusy
+                ? <ActivityIndicator color={GOOGLE_INK} />
+                : (
+                  <>
+                    <Image source={require('../../assets/google-g.png')} style={styles.gLogo} accessibilityIgnoresInvertColors />
+                    <Text variant="button" style={{ color: GOOGLE_INK }}>Continue with Google</Text>
+                  </>
+                )}
+            </PressScale>
+            <Text variant="caption" center style={{ marginTop: space.sm }}>
+              By continuing, you agree to the{' '}
+              <Text variant="caption" color={colors.accent} accessibilityRole="link" onPress={() => Linking.openURL(RULES_URL).catch(() => Alert.alert('Could not open', RULES_URL))}>EarnOnCampus rules</Text>.
+            </Text>
+            <View style={styles.or}>
+              <View style={styles.orRule} />
+              <Text variant="caption" style={{ marginHorizontal: space.md }}>or use your email</Text>
+              <View style={styles.orRule} />
+            </View>
+          </>
+        ) : null}
+
         {mode === 'register' && (
           <Field label="Your name" value={form.name} onChangeText={set('name')} placeholder="e.g. Tariro Moyo" autoCapitalize="words" maxLength={80} />
         )}
@@ -132,7 +185,7 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
         {notice ? <Text variant="caption" color={colors.success} style={{ marginBottom: space.md, lineHeight: 19 }}>{notice}</Text> : null}
         {error ? <Text variant="caption" color={colors.danger} style={{ marginBottom: space.md }}>{error}</Text> : null}
 
-        <Button title={cta[mode]} loading={loading} onPress={submit} style={{ marginTop: space.sm }} />
+        <Button title={cta[mode]} loading={loading} disabled={googleBusy} onPress={submit} style={{ marginTop: space.sm }} />
         {mode === 'register' ? (
           <Text variant="caption" center style={{ marginTop: space.md }}>
             By creating an account, you agree to the{' '}
@@ -179,7 +232,14 @@ function Link({ onPress, children }) {
   return <Text variant="bodyStrong" onPress={onPress} color={colors.accent} center style={{ marginTop: space.lg }}>{children}</Text>
 }
 
+// Google's own button colours (white, grey outline, near-black text).
+const GOOGLE_INK = '#1F1F1F'
+
 const styles = StyleSheet.create({
+  google: { height: 52, borderRadius: radius.sm, borderWidth: 1, borderColor: '#747775', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.md, paddingHorizontal: space.lg },
+  gLogo: { width: 20, height: 20 },
+  or: { flexDirection: 'row', alignItems: 'center', marginTop: space.xl, marginBottom: space.lg },
+  orRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.rule },
   wrap: { paddingHorizontal: space.xl, paddingTop: space.huge, paddingBottom: space.xxl },
   roles: { flexDirection: 'row', gap: space.sm, marginVertical: space.xl },
   role: { flex: 1, borderWidth: 1, borderColor: colors.rule, borderRadius: radius.md, backgroundColor: colors.surface, padding: space.md },

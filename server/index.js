@@ -15,6 +15,7 @@ import {
 import { hashPassword, verifyPassword, signToken, requireAuth, optionalAuth, publicSeller } from './auth.js'
 import { moderateListing, suggestListing, aiEnabled, checkAi } from './ai.js'
 import { mountChat, deleteConversationsFor, postOrderMessage } from './chat.js'
+import { mountGoogle, googleEnabled } from './google.js'
 import { CAMPUSES, DELIVERY, FEE_METHODS, ADDRESS_METHODS, cleanCampuses, cleanDelivery, deliveryLabel } from './campuses.js'
 
 const DEFAULT_CATEGORIES = ['Food', 'Drinks', 'Fashion', 'Thrift', 'Beauty', 'Electronics', 'Repairs', 'Tutoring', 'Academic', 'Printing', 'Design', 'Events', 'Airtime', 'Services', 'Other']
@@ -353,6 +354,10 @@ app.post('/api/me/shop', requireAuth, async (req, res) => {
 app.post('/api/auth/login', authLimiter, async (req, res) => {
   const { email, password } = req.body || {}
   const seller = findSellerByEmail(email || '')
+  // Made with Google and no password set yet.
+  if (seller && !seller.passwordHash) {
+    return res.status(401).json({ error: 'This account signs in with Google. Tap “Continue with Google”, or use “Forgot password?” to add a password.', google: true })
+  }
   if (!seller || !(await verifyPassword(password || '', seller.passwordHash))) {
     return res.status(401).json({ error: 'Invalid email or password.' })
   }
@@ -510,6 +515,7 @@ app.post('/api/me/purchases/:id/paid', requireAuth, async (req, res) => {
 
 // Buyer ↔ shop messages (the Inbox tab).
 mountChat(app)
+mountGoogle(app, { newId })
 
 // ── Verification (seller submits an ID card) ─────────────────────────────────
 const ID_TYPES = { student: 'Student ID card', national: 'National ID card' }
@@ -656,8 +662,13 @@ async function deleteAccount(s) {
 // actually erase the data.
 app.delete('/api/me', requireAuth, async (req, res) => {
   const s = req.seller
-  const { password } = req.body || {}
-  if (!password || !(await verifyPassword(password, s.passwordHash))) {
+  const { password, confirm } = req.body || {}
+  if (!s.passwordHash) {
+    // Accounts made with Google have no password: they type their email instead.
+    if (String(confirm || '').trim().toLowerCase() !== String(s.email).toLowerCase()) {
+      return res.status(401).json({ error: 'Type your email address exactly to delete your account.' })
+    }
+  } else if (!password || !(await verifyPassword(password, s.passwordHash))) {
     return res.status(401).json({ error: 'Please enter your current password to delete your account.' })
   }
   const r = await deleteAccount(s)
@@ -809,6 +820,7 @@ app.get('/api/info', (req, res) => {
     trialDays: Math.max(TRIAL_DAYS, Math.floor((freeEnd() - Date.now()) / DAY)),
     freeUntil: offerDay(), // 'YYYY-MM-DD' while the launch offer runs, else null
     aiHelper: aiEnabled(),
+    googleSignIn: googleEnabled, // the app shows "Continue with Google" only when this is true
   })
 })
 

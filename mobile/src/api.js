@@ -52,7 +52,7 @@ export async function api(path, { method = 'GET', body, auth = false } = {}) {
   try { data = await res.json() } catch { /* empty body */ }
   // Callers need the status to tell "your session ended" (sign out) apart from
   // "the network failed" (keep the session and retry).
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status })
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status, data })
   return data
 }
 

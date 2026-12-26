@@ -723,7 +723,8 @@ function VerificationCard() {
   )
 }
 
-// Deleting is permanent, so it asks for the password rather than a single tap.
+// Deleting is permanent, so it asks for the password (or, for an account made
+// with Google, the email) rather than a single tap.
 // Also used from the You tab, where the account may have no shop.
 export function DeleteAccountModal({ visible, onClose }) {
   const { seller, logout } = useAuth()
@@ -732,11 +733,13 @@ export function DeleteAccountModal({ visible, onClose }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const hasShop = Boolean(seller?.hasShop)
+  // An account made with Google has no password, so it confirms with its email.
+  const usesPassword = seller?.hasPassword !== false
 
   const confirm = async () => {
     setErr(null); setBusy(true)
     try {
-      await api('/me', { method: 'DELETE', auth: true, body: { password } })
+      await api('/me', { method: 'DELETE', auth: true, body: usesPassword ? { password } : { confirm: password } })
       await logout()
       Alert.alert('Account deleted', hasShop ? 'Your account, shop and listings have been removed.' : 'Your account and your details have been removed.')
     } catch (e) {
@@ -759,7 +762,14 @@ export function DeleteAccountModal({ visible, onClose }) {
               ? 'This permanently removes your account, your shop, your listings and your photos. Past orders are kept for records but stripped of personal details. This cannot be undone.'
               : 'This permanently removes your account and your order history. Sellers keep a record of past sales, but without your name or phone number. This cannot be undone.'}
           </Text>
-          <Field label="Your password" value={password} onChangeText={setPassword} secureTextEntry />
+          {usesPassword
+            ? <Field label="Your password" value={password} onChangeText={setPassword} secureTextEntry />
+            : (
+              <>
+                <Text style={styles.help}>You sign in with Google, so type your email address to confirm: <Text style={{ fontWeight: '700' }}>{seller?.email}</Text></Text>
+                <Field label="Your email" value={password} onChangeText={setPassword} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" placeholder="you@email.com" />
+              </>
+            )}
           {err ? <Text style={[styles.muted, { color: colors.danger }]}>{err}</Text> : null}
           <Button title="Delete permanently" variant="danger" loading={busy} onPress={confirm} style={{ marginTop: 8 }} />
           <Button title="Cancel" variant="quiet" onPress={onClose} style={{ marginTop: 8 }} />

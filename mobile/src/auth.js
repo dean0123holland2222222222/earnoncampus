@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { api, setAuthToken } from './api'
+import { signInWithGoogle } from './google'
 
 const TOKEN_KEY = 'tenga_token'
 const AuthContext = createContext(null)
@@ -68,6 +69,15 @@ export function AuthProvider({ children }) {
     setSeller(null)
   }
 
+  // "Continue with Google". Resolves to null if they backed out; otherwise to
+  // { created, linked } so the screen can say what happened.
+  async function googleLogin() {
+    const r = await signInWithGoogle()
+    if (!r) return null
+    await persist(r.token, r.seller)
+    return { created: Boolean(r.created), linked: Boolean(r.linked) }
+  }
+
   // Request a reset code (no session needed).
   async function forgotPassword(email) {
     return api('/auth/forgot-password', { method: 'POST', body: { email } })
@@ -87,7 +97,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ seller, loading, login, register, createShop, updateMe, logout, refresh, setSeller, forgotPassword, resetPassword }}>
+    <AuthContext.Provider value={{ seller, loading, login, register, createShop, updateMe, logout, refresh, setSeller, forgotPassword, resetPassword, googleLogin }}>
       {children}
     </AuthContext.Provider>
   )
