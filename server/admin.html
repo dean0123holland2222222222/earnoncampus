@@ -269,12 +269,14 @@ async function issueResetCode(email) {
 }
 
 // What each AI problem means, and what to do about it.
+// (Gemini is the free Google stand-in, used only when there's no Anthropic key.)
 const AI_ADVICE = {
-  off: 'Off: ANTHROPIC_API_KEY is not set on the server. Add it in Render → Environment, then redeploy.',
-  key: 'The API key was refused. Make a new key in the Claude Console and put it in ANTHROPIC_API_KEY on Render.',
+  off: 'Off: neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is set on the server. Add one in Render → Environment, then redeploy.',
+  key: 'The API key was refused. Make a new key (Claude Console, or Google AI Studio for Gemini) and put it on Render.',
   credit: 'No API credit left. Add credit in the Claude Console under Billing.',
-  busy: 'A rate or spend limit was hit. Check the limits in the Claude Console, or try again later.',
-  model: 'This key can’t use the model. Check the key’s workspace in the Claude Console.',
+  busy: 'A rate limit was hit. Try again in a minute. If it keeps happening, check the limits (Claude Console, or AI Studio for Gemini).',
+  daily: 'Google’s free allowance for today is used up. Listing checks start again when Google resets it at midnight US Pacific time (about 9 or 10 am in Zimbabwe). Until then listings go live unchecked.',
+  model: 'This key can’t use the model. For Gemini, check GEMINI_MODEL against the models listed in AI Studio.',
   unreachable: 'Couldn’t reach the AI service from the server. Try again in a minute.',
   unavailable: 'The AI service had a problem. Try again in a minute.',
   request: 'The AI service refused the request.',
@@ -284,7 +286,8 @@ async function checkAi() {
   out.textContent = 'Checking…';
   try {
     const r = await api('/api/admin/ai-check', { method:'POST', body:'{}' });
-    out.textContent = r.ok ? '✅ Working (' + r.model + ')' : '❌ ' + (AI_ADVICE[r.problem] || 'Not working.') + (r.detail ? ' — ' + r.detail : '');
+    const u = r.usage ? ' · Google free tier: ' + r.usage.requests + ' of about ' + r.usage.dailyLimit + ' requests used today; “Write with AI” stops at ' + r.usage.helperShare + ' so listing checks keep the rest' : '';
+    out.textContent = (r.ok ? '✅ Working (' + r.model + ')' : '❌ ' + (AI_ADVICE[r.problem] || 'Not working.') + (r.detail ? ' — ' + r.detail : '')) + u;
   } catch (e) { out.textContent = '❌ ' + e.message; }
 }
 

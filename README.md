@@ -73,8 +73,12 @@ Signing up and opening a shop both say that the user agrees to them, and the
 server records the rules version each seller agreed to (`rulesAccepted`).
 Keep the two lists, and the moderation prompt in `server/ai.js`, the same.
 
-Listing text is checked by Claude before it goes live (`server/ai.js`), which is
-skipped when `ANTHROPIC_API_KEY` is unset. Buyers can report a shop from the
+Listing text is checked by AI before it goes live (`server/ai.js`): Claude when
+`ANTHROPIC_API_KEY` is set, otherwise Google Gemini on its free tier when
+`GEMINI_API_KEY` is set, otherwise skipped. Gemini's free allowance is small, so
+the check comes first: "Write description with AI" may use only half of the
+day's requests (`GEMINI_DAILY_LIMIT`), and edits that don't change a listing's
+text aren't checked again. Buyers can report a shop from the
 store screen, and reports appear in the `/admin` console, where you can remove a
 single listing or suspend a whole seller.
 

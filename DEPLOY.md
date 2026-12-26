@@ -42,7 +42,9 @@ Everything here is free. You'll create a few accounts; I've built the code to us
 | `OPERATOR_ECOCASH_NUMBER` / `OPERATOR_WHATSAPP` | your EcoCash number for seller subscriptions (e.g. `07XXXXXXXX` / `2637XXXXXXXX`) |
 | `OPERATOR_EMAIL` | optional — your email, to be notified when a seller submits an ID for review |
 | `APP_DOWNLOAD_URL` | optional — the Play Store link; once set, shop web pages show "Get the app" |
-| `ANTHROPIC_API_KEY` | optional — enables AI moderation + listing helper (Claude Haiku). Blank = AI off |
+| `ANTHROPIC_API_KEY` | optional — enables AI moderation + listing helper (Claude Haiku, paid). Blank = AI off, unless Gemini is set |
+| `GEMINI_API_KEY` | optional, free — the same AI features on Google's free Gemini tier, used only when `ANTHROPIC_API_KEY` is blank. Get it at **aistudio.google.com → Get API key** (pick the `earnoncampus` project). On the free tier Google may use the listing text sent to improve its products |
+| `GEMINI_MODEL` / `GEMINI_DAILY_LIMIT` | optional — default `gemini-3.5-flash-lite` / `20`. Set the limit to the requests-per-day AI Studio shows for that model (AI Studio → Rate limits). "Write with AI" may use half; listing checks keep the rest |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | optional — turns on **Continue with Google** (see below). Blank = the button stays hidden |
 | `RESEND_API_KEY` / `EMAIL_FROM` | optional, for password-reset emails. With Resend's default `onboarding@resend.dev` sender, mail only reaches **your own** Resend account email. Until you verify a domain, use **Admin → Sellers → Reset code** and send the code on WhatsApp |
 

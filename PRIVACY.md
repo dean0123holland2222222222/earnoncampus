@@ -102,8 +102,11 @@ We **do not sell your personal data** to anyone.
   - **Neon** — the database where accounts, listings, orders and messages are stored.
   - **ImageKit** — storage and delivery of the product photos sellers upload.
   - **Resend** — sending password-reset emails (receives your email address only).
-  - **Anthropic** — automated review of listing text before it is published. Only the
-    listing's name, description and category are sent; never your personal details.
+  - **Anthropic** or **Google (Gemini)** — automated review of listing text before it is
+    published, and drafting a description when a seller taps "Write description with AI".
+    Only the listing's name, description and category are sent; never your personal details.
+    When we use Google's free Gemini service, Google may use that listing text to improve its
+    products, and Google's reviewers may read it.
 
 ## Your choices
 

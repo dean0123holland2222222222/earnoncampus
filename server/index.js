@@ -734,13 +734,16 @@ app.put('/api/me/products/:id', requireAuth, requireShop, async (req, res) => {
   const delivery = b.delivery !== undefined || b.type !== undefined ? cleanDelivery(b.delivery !== undefined ? b.delivery : p.delivery, kind) : null
   if (b.delivery !== undefined && !delivery.length) return res.status(400).json({ error: deliveryRequired(kind) })
 
-  // Moderate the merged text fields before mutating the stored product.
-  if (b.name !== undefined || b.description !== undefined || b.category !== undefined) {
-    const mod = await moderateListing({
-      name: b.name !== undefined ? String(b.name).trim() : p.name,
-      description: b.description !== undefined ? String(b.description).trim() : p.description,
-      category: b.category !== undefined ? String(b.category).trim() : p.category,
-    })
+  // Moderate the merged text fields before mutating the stored product, but
+  // only if the text actually changed: the app sends every field on each save,
+  // and text that was already checked needn't use up another AI request.
+  const text = {
+    name: b.name !== undefined ? clip(b.name, 120) : p.name, // as it will be stored
+    description: b.description !== undefined ? clip(b.description, 1000) : p.description,
+    category: b.category !== undefined ? clip(b.category, 40) || 'General' : p.category,
+  }
+  if (text.name !== p.name || text.description !== p.description || text.category !== p.category) {
+    const mod = await moderateListing(text)
     if (!mod.allowed) {
       return res.status(400).json({ error: `This listing can't be published — it may break EarnOnCampus rules${mod.reason ? ` (${mod.reason})` : ''}. If this is a mistake, edit the wording.` })
     }
