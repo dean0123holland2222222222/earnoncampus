@@ -14,6 +14,7 @@ import { Button, Field, Card } from '../ui'
 import { colors, radius, space } from '../theme'
 import { CATEGORIES, CATEGORY_KEYS } from '../categories'
 import { photoUrl, PRIVACY_URL, shopLink } from '../config'
+import { dayLabel } from '../plan'
 
 const money = (n) => `$${Number(n).toFixed(2)}`
 const TABS = ['Products', 'Orders', 'Settings', 'Plan']
@@ -805,6 +806,7 @@ function PlanPanel() {
   const suspended = Boolean(info?.suspended)
   const blockedOnId = paid && !live && !suspended && Boolean(info?.needsVerification)
   const daysLeft = expires ? Math.max(0, Math.ceil((expires - Date.now()) / (24 * 60 * 60 * 1000))) : 0
+  const freeUntil = dayLabel(info?.freeUntil) // set while the launch offer covers this shop
 
   const contactUs = () => {
     if (!opWhatsapp) return
@@ -835,7 +837,7 @@ function PlanPanel() {
         <Text style={styles.section}>Your plan</Text>
         <Text style={[styles.bigStatus, { color: live ? colors.success : colors.danger }]}>
           {live
-            ? `Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left`
+            ? freeUntil ? `Free until ${freeUntil}` : `Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left`
             : blockedOnId ? 'Active · shop hidden' : 'Ended'}
         </Text>
         <Text style={styles.muted}>

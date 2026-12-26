@@ -191,6 +191,24 @@ const TRIAL_DAYS = 14
 const SUBSCRIPTION_PRICE = 5 // USD / month — what each seller pays the platform
 const DAY = 24 * 60 * 60 * 1000
 
+// Launch offer: every shop is free to the end of this day, Zimbabwe time (or
+// for TRIAL_DAYS, if that's longer). Set FREE_UNTIL=YYYY-MM-DD on the server to
+// move it, or FREE_UNTIL=off to end it. It covers the plan only: the ID is
+// still due after TRIAL_DAYS.
+const LAUNCH_DEFAULT = '2027-03-15'
+// JavaScript reads 2027-02-31 as 3 March, so check the day survives a round trip.
+const realDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && new Date(`${s}T12:00:00Z`).toISOString().slice(0, 10) === s
+const FREE_UNTIL_SET = (process.env.FREE_UNTIL || '').trim()
+if (FREE_UNTIL_SET && FREE_UNTIL_SET !== 'off' && !realDay(FREE_UNTIL_SET)) console.warn(`FREE_UNTIL=${FREE_UNTIL_SET} is not a real day (YYYY-MM-DD): using ${LAUNCH_DEFAULT}.`)
+const FREE_UNTIL_DAY = realDay(FREE_UNTIL_SET) ? FREE_UNTIL_SET : LAUNCH_DEFAULT
+const FREE_UNTIL = FREE_UNTIL_SET === 'off' ? 0 : Date.parse(`${FREE_UNTIL_DAY}T00:00:00+02:00`) + DAY // midnight at the end of that day
+const launchOn = () => Date.now() < FREE_UNTIL
+// When a shop opened now stops being free.
+const freeEnd = (now = Date.now()) => Math.max(now + TRIAL_DAYS * DAY, launchOn() ? FREE_UNTIL : 0)
+// The offer's day, but only while it beats the normal trial, so the app says
+// "Free until 15 March" instead of "Free for 14 days".
+const offerDay = () => (freeEnd() === FREE_UNTIL ? FREE_UNTIL_DAY : null)
+
 const newId = () => crypto.randomBytes(8).toString('hex')
 
 function slugify(name) {
@@ -282,9 +300,9 @@ function startShop(account, businessName) {
     tagline: '', whatsapp: '', location: '', hours: '', currency: 'USD', deliveryFee: 0, category: 'Other',
     lat: null, lng: null,
     ecocashNumber: '', ecocashName: '',
-    planExpiresAt: now + TRIAL_DAYS * DAY, // free trial
-    // Sellers may trade unverified during the trial; after this they need an
-    // approved ID for the shop to stay visible.
+    planExpiresAt: freeEnd(now), // free: the launch offer, or the normal trial
+    // Sellers may trade unverified for TRIAL_DAYS; after this they need an
+    // approved ID for the shop to stay visible, launch offer or not.
     trialEndsAt: now + TRIAL_DAYS * DAY,
     verification: { status: 'none', idType: null, reason: null, submittedAt: null },
     shopCreatedAt: now,
@@ -733,7 +751,14 @@ app.get('/api/campuses', (req, res) => {
 })
 
 app.get('/api/info', (req, res) => {
-  res.json({ operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE, trialDays: TRIAL_DAYS, aiHelper: aiEnabled() })
+  // trialDays is how long a shop opened today stays free: app versions before
+  // the launch offer show "Free for <trialDays> days", so it must count the offer.
+  res.json({
+    operatorWhatsapp: OPERATOR_WHATSAPP, subscriptionPrice: SUBSCRIPTION_PRICE,
+    trialDays: Math.max(TRIAL_DAYS, Math.floor((freeEnd() - Date.now()) / DAY)),
+    freeUntil: offerDay(), // 'YYYY-MM-DD' while the launch offer runs, else null
+    aiHelper: aiEnabled(),
+  })
 })
 
 app.get('/api/me/subscription', requireAuth, requireShop, (req, res) => {
@@ -747,6 +772,8 @@ app.get('/api/me/subscription', requireAuth, requireShop, (req, res) => {
     // even with a paid plan, and the app must say so instead of "Active".
     needsVerification: !isVerified(req.seller) && Date.now() >= trialEndsAt(req.seller),
     trialDays: TRIAL_DAYS,
+    // Set while this shop is free under the launch offer (its plan ends with it).
+    freeUntil: launchOn() && req.seller.planExpiresAt === FREE_UNTIL ? FREE_UNTIL_DAY : null,
     ecocashNumber: OPERATOR_ECOCASH,
     operatorWhatsapp: OPERATOR_WHATSAPP,
   })
@@ -1313,6 +1340,20 @@ process.on('uncaughtException', (err) => console.error('Uncaught exception:', er
     for (const s of legacy) s.trialEndsAt = Math.max(graceEnds, (s.createdAt || 0) + TRIAL_DAYS * DAY)
     await save()
     console.log(`Verification grace period set for ${legacy.length} existing seller(s).`)
+  }
+}
+
+// Shops opened before the launch offer get it too: every live plan that would
+// end sooner now runs to FREE_UNTIL. Lapsed and suspended shops are left alone,
+// so old test shops don't reappear. Once per offer date, marked on the seller.
+if (launchOn()) {
+  const now = Date.now()
+  const owed = sellers().filter((s) => hasShop(s) && !s.suspended && s.launchOffer !== FREE_UNTIL_DAY
+    && s.planExpiresAt > now && s.planExpiresAt < FREE_UNTIL)
+  if (owed.length) {
+    for (const s of owed) { s.planExpiresAt = FREE_UNTIL; s.launchOffer = FREE_UNTIL_DAY }
+    await save()
+    console.log(`Launch offer: ${owed.length} shop(s) now free until ${FREE_UNTIL_DAY}.`)
   }
 }
 

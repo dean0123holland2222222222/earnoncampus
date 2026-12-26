@@ -56,7 +56,9 @@ in development, and publish to the Google Play Store via EAS.
   recorded as `pending` until the seller marks it paid.
 - **Seller → Platform (you):** sellers send $5/month to `OPERATOR_ECOCASH_NUMBER`
   and send proof to `OPERATOR_WHATSAPP`. You then extend their plan from the
-  `/admin` console. New sellers get a 14-day free trial.
+  `/admin` console. New sellers get a 14-day free trial, or longer during the
+  launch offer: every shop is free until `FREE_UNTIL` (default 2027-03-15, end of
+  that day in Zimbabwe). The ID is still due after 14 days.
 
 ## Moderation
 

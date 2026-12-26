@@ -35,7 +35,7 @@ export default function StartSellingScreen({ navigation }) {
 const POINTS = [
   ['🛍️', 'Add what you sell. Buyers find it by campus, or from your shop link.'],
   ['💵', 'Buyers pay you directly for their orders.'],
-  ['🪪', 'Verify your ID in your first days: a student ID, or a national ID if you’re not a student.'],
+  ['🪪', 'Verify your ID within 14 days: a student ID, or a national ID if you’re not a student.'],
 ]
 
 function Register({ onBack }) {

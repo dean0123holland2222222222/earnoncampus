@@ -68,8 +68,8 @@ How we handle that photo:
   dispute or a report about your shop comes up. If you upload a new one, the
   previous one is deleted.
 - **It is deleted when your account is deleted**, along with the rest of your data.
-- You can sell without verifying during your free trial. After the trial, your
-  shop is hidden until your ID has been approved.
+- You can sell without verifying for your first 14 days. After that, your shop
+  is hidden until your ID has been approved.
 
 If you would rather not upload an ID, you can use the app as a **buyer** without
 one — verification is only required to run a shop.
