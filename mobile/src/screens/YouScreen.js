@@ -3,7 +3,7 @@ import { Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text
 import { useFocusEffect } from '@react-navigation/native'
 import { api } from '../api'
 import { useAuth } from '../auth'
-import { PRIVACY_URL } from '../config'
+import { PRIVACY_URL, RULES_URL } from '../config'
 import { planLine, usePlan } from '../plan'
 import { ORDER_BADGES, orderState, PayModal } from '../pay'
 import { openWhatsapp, StoreHeader, storeStyles } from '../store-ui'
@@ -87,6 +87,7 @@ function Account({ navigation }) {
       <Details />
 
       <View style={styles.card}>
+        <Row label="EarnOnCampus rules" onPress={() => Linking.openURL(RULES_URL).catch(() => Alert.alert('Could not open', RULES_URL))} />
         <Row label="Privacy policy" onPress={() => Linking.openURL(PRIVACY_URL).catch(() => Alert.alert('Could not open', PRIVACY_URL))} />
         <Row label="Log out" onPress={logout} />
         <Row label="Delete my account" danger onPress={() => setDeleting(true)} last />

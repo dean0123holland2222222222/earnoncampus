@@ -341,6 +341,11 @@ app.post('/api/me/shop', requireAuth, async (req, res) => {
   const businessName = clip(req.body?.businessName, 80)
   if (!businessName) return res.status(400).json({ error: 'Your shop needs a name.' })
   startShop(s, businessName)
+  // Opening a shop in the app means agreeing to the EarnOnCampus rules; keep a
+  // record of which version (mobile/src/rules.js RULES_VERSION). App versions
+  // from before the rules don't send one.
+  const rules = clip(req.body?.rules, 20)
+  if (rules) s.rulesAccepted = { version: rules, at: Date.now() }
   await save()
   res.json({ seller: publicSeller(s), live: isStoreLive(s) })
 })
@@ -573,17 +578,46 @@ async function deleteIdDocument(verification) {
   }
 }
 
-// Delete the seller's account and everything personal in it. Google Play
-// requires an in-app path to this, and it must actually erase the data.
-// Orders are kept but stripped of personal details: the buyer's own order
-// history and the platform's sales totals shouldn't vanish with the shop.
-app.delete('/api/me', requireAuth, async (req, res) => {
-  const s = req.seller
-  const { password } = req.body || {}
-  if (!password || !(await verifyPassword(password, s.passwordHash))) {
-    return res.status(401).json({ error: 'Please enter your current password to delete your account.' })
+// Product photos we host ourselves (ImageKit, or data/uploads locally), once no
+// listing uses them any more. Photos on other sites are left alone. ImageKit
+// only gives us the URL at upload time, so the file is found by its name and
+// checked against the URL's path before it's deleted. Returns how many went.
+async function deleteProductPhotos(urls) {
+  const inUse = new Set(products().map((p) => p.image).filter(Boolean))
+  const endpoint = (process.env.IMAGEKIT_URL_ENDPOINT || '').replace(/\/+$/, '')
+  let deleted = 0
+  for (const url of new Set(urls.filter(Boolean))) {
+    if (inUse.has(url)) continue
+    try {
+      const { pathname } = new URL(url)
+      const name = path.posix.basename(decodeURIComponent(pathname))
+      if (!/^[\w.-]+$/.test(name)) continue
+      if (IMAGEKIT_ENABLED && endpoint && url.startsWith(endpoint + '/')) {
+        const files = await imagekit.listFiles({ path: '/earnoncampus', name })
+        for (const f of files) {
+          if (f.type === 'file' && f.fileId && decodeURIComponent(pathname).endsWith(f.filePath)) {
+            await imagekit.deleteFile(f.fileId)
+            deleted++
+          }
+        }
+      } else if (pathname === `/uploads/${name}`) {
+        const file = path.join(uploadsDir, name)
+        if (fs.existsSync(file)) { fs.rmSync(file); deleted++ }
+      }
+    } catch (err) {
+      console.error('could not delete a product photo:', err.message)
+    }
   }
+  return deleted
+}
 
+// Delete an account and everything personal in it: the shop, its listings and
+// their photos, the ID document and the account's chats. Orders are kept but
+// stripped of personal details: the buyer's own order history and the
+// platform's sales totals shouldn't vanish with the shop. Used by "Delete my
+// account" in the app, and by the admin console (requests made by email, and
+// test accounts).
+async function deleteAccount(s) {
   // The ID document goes with the account — it must not outlive it.
   await deleteIdDocument(s.verification)
 
@@ -608,9 +642,26 @@ app.delete('/api/me', requireAuth, async (req, res) => {
   // the two people in it.
   const chats = deleteConversationsFor(s.id)
 
-  sellers().splice(sellers().indexOf(s), 1)
+  // Look the account up again: the awaits above let a second delete of the same
+  // account (a double tap) get here first, and splice(-1) would remove the last account.
+  const at = sellers().indexOf(s)
+  if (at !== -1) sellers().splice(at, 1)
   await save()
-  console.log(`Account deleted: ${s.slug || '(buyer account)'} (${myProducts.length} products, ${chats} conversations removed)`)
+  // Photos after the save: a photo that won't delete mustn't leave the account half-deleted.
+  const photos = await deleteProductPhotos(myProducts.map((p) => p.image))
+  return { products: myProducts.length, chats, photos }
+}
+
+// Google Play requires an in-app way to delete your account, and it must
+// actually erase the data.
+app.delete('/api/me', requireAuth, async (req, res) => {
+  const s = req.seller
+  const { password } = req.body || {}
+  if (!password || !(await verifyPassword(password, s.passwordHash))) {
+    return res.status(401).json({ error: 'Please enter your current password to delete your account.' })
+  }
+  const r = await deleteAccount(s)
+  console.log(`Account deleted: ${s.slug || '(buyer account)'} (${r.products} products, ${r.photos} photos, ${r.chats} conversations removed)`)
   res.json({ deleted: true })
 })
 
@@ -837,6 +888,38 @@ app.get('/api/admin/sellers', adminLimiter, requireAdmin, (req, res) => {
     sum + (s.payments || []).filter((p) => p.at >= since).reduce((a, p) => a + (p.amount || 0), 0), 0)
   const buyerAccounts = sellers().filter((s) => !hasShop(s)).length
   res.json({ sellers: list, collected30d, price: SUBSCRIPTION_PRICE, buyerAccounts })
+})
+
+// Every account, buyers included: for clearing out test accounts, and for
+// acting on a deletion request sent by email (the delete-account page offers one).
+app.get('/api/admin/accounts', adminLimiter, requireAdmin, (req, res) => {
+  const list = sellers().map((s) => ({
+    id: s.id,
+    email: s.email,
+    name: s.name || '',
+    businessName: hasShop(s) ? s.businessName : '',
+    hasShop: hasShop(s),
+    productCount: products().filter((p) => p.sellerId === s.id).length,
+    ordersReceived: orders().filter((o) => o.sellerId === s.id).length,
+    ordersPlaced: orders().filter((o) => o.buyerId === s.id).length,
+    createdAt: s.createdAt || null,
+  })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+  res.json({ accounts: list })
+})
+
+// Delete one account for good, exactly as "Delete my account" does. The admin
+// has to type the account's email, so a slip can't do it. By id, because
+// older data can hold two accounts on one email.
+app.post('/api/admin/accounts/:id/delete', adminLimiter, requireAdmin, async (req, res) => {
+  const s = sellers().find((x) => x.id === req.params.id)
+  if (!s) return res.status(404).json({ error: 'Account not found. It may already be deleted.' })
+  const typed = String(req.body?.confirm || '').trim().toLowerCase()
+  if (!typed || typed !== String(s.email || '').trim().toLowerCase()) {
+    return res.status(400).json({ error: 'Type the account’s email exactly to delete it.' })
+  }
+  const r = await deleteAccount(s)
+  console.log(`Account deleted by admin: ${s.slug || '(buyer account)'} (${r.products} products, ${r.photos} photos, ${r.chats} conversations removed)`)
+  res.json({ deleted: true, ...r })
 })
 
 // All orders across every shop (for the admin overview), newest first.

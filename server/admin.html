@@ -17,8 +17,8 @@
   input { width:100%; padding:12px 14px; border:1px solid var(--border); border-radius:10px; font-size:16px; }
   .btn { background:var(--orange); color:#fff; border:none; padding:11px 16px; border-radius:999px; font-weight:700; cursor:pointer; font-size:14px; }
   .btn.green { background:var(--green); } .btn.red { background:var(--red); } .btn.ghost { background:#fff; color:var(--dark); border:1px solid var(--border); }
-  .nav { display:flex; gap:8px; margin-bottom:14px; }
-  .nav button { flex:1; padding:10px; border-radius:999px; border:1px solid var(--border); background:#fff; font-weight:700; cursor:pointer; color:var(--muted); }
+  .nav { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+  .nav button { flex:1 1 auto; padding:10px 14px; border-radius:999px; border:1px solid var(--border); background:#fff; font-weight:700; cursor:pointer; color:var(--muted); }
   .nav button.active { background:var(--dark); color:#fff; border-color:var(--dark); }
   .summary { display:flex; gap:10px; margin-bottom:14px; }
   .tile { flex:1; background:#fff; border:1px solid var(--border); border-radius:14px; padding:14px; }
@@ -74,7 +74,8 @@ function chrome(inner) {
     + '<main><div class="nav"><button data-v="sellers" class="'+(view==='sellers'?'active':'')+'">Sellers</button>'
     + '<button data-v="orders" class="'+(view==='orders'?'active':'')+'">Orders</button>'
     + '<button data-v="reports" class="'+(view==='reports'?'active':'')+'">Reports</button>'
-    + '<button data-v="verify" class="'+(view==='verify'?'active':'')+'">Verification</button></div>' + inner + '</main>';
+    + '<button data-v="verify" class="'+(view==='verify'?'active':'')+'">Verification</button>'
+    + '<button data-v="accounts" class="'+(view==='accounts'?'active':'')+'">Accounts</button></div>' + inner + '</main>';
 }
 function wire() {
   document.getElementById('out').onclick = () => { localStorage.removeItem(KEY); key=''; renderGate(); };
@@ -86,6 +87,7 @@ async function boot() {
     if (view==='orders') await renderOrders();
     else if (view==='reports') await renderReports();
     else if (view==='verify') await renderVerifications();
+    else if (view==='accounts') await renderAccounts();
     else await renderSellers();
   }
   catch (e) { renderGate(e.message); }
@@ -284,6 +286,47 @@ async function checkAi() {
     const r = await api('/api/admin/ai-check', { method:'POST', body:'{}' });
     out.textContent = r.ok ? '✅ Working (' + r.model + ')' : '❌ ' + (AI_ADVICE[r.problem] || 'Not working.') + (r.detail ? ' — ' + r.detail : '');
   } catch (e) { out.textContent = '❌ ' + e.message; }
+}
+
+// Every account, buyers included. Deleting one is for good and works exactly
+// like "Delete my account" in the app: the shop, listings and photos, the ID
+// photo and chats go; orders stay, without names. You must type the email.
+let accountsCache = [];
+let accountQuery = '';
+async function renderAccounts() {
+  const { accounts } = await api('/api/admin/accounts');
+  accountsCache = accounts;
+  const shops = accounts.filter(a=>a.hasShop).length;
+  const summary = '<div class="summary"><div class="tile"><div class="n">'+accounts.length+'</div><div class="l">Accounts</div></div>'
+    + '<div class="tile"><div class="n">'+shops+'</div><div class="l">With a shop</div></div>'
+    + '<div class="tile"><div class="n">'+(accounts.length-shops)+'</div><div class="l">Buyers only</div></div></div>';
+  app().innerHTML = chrome(summary + '<input id="aq" placeholder="Search email, name or shop…" value="'+esc(accountQuery)+'" /><div style="height:12px"></div><div id="alist"></div>');
+  wire();
+  const q = document.getElementById('aq');
+  q.oninput = () => { accountQuery = q.value; drawAccounts(); q.focus(); };
+  drawAccounts();
+}
+function drawAccounts() {
+  const ql = accountQuery.trim().toLowerCase();
+  const rows = accountsCache.filter(a => !ql || [a.email, a.name, a.businessName].some(v => (v||'').toLowerCase().includes(ql)));
+  const list = document.getElementById('alist');
+  if (!rows.length) { list.innerHTML = '<div class="empty">'+(accountsCache.length ? 'No matching accounts.' : 'No accounts yet.')+'</div>'; return; }
+  list.innerHTML = rows.map(a => '<div class="card"><div class="row"><div>'
+      + '<div class="name">'+esc(a.email)+'</div>'
+      + '<div class="meta">'+(a.name?esc(a.name)+' · ':'')+(a.hasShop?'Shop: '+esc(a.businessName):'Buyer only')+' · joined '+esc(a.createdAt?new Date(a.createdAt).toLocaleDateString():'?')+'</div>'
+      + '<div class="meta">'+a.productCount+' item(s) · '+a.ordersReceived+' order(s) received · '+a.ordersPlaced+' placed</div></div></div>'
+      + '<div class="actions"><button class="btn red" data-del="'+esc(a.id)+'">Delete account</button></div></div>').join('');
+  list.querySelectorAll('button[data-del]').forEach(b => b.onclick = () => deleteAccount(accountsCache.find(a => a.id === b.dataset.del)));
+}
+async function deleteAccount(a) {
+  if (!a) return;
+  const typed = prompt('Delete '+a.email+' for good?\n\nTheir '+(a.hasShop?'shop, '+a.productCount+' listing(s) and photos, ':'')+'ID photo and chats are deleted. Orders stay, without their name. This can’t be undone.\n\nType the email to confirm:');
+  if (typed === null) return;
+  try {
+    const r = await api('/api/admin/accounts/'+encodeURIComponent(a.id)+'/delete', { method:'POST', body: JSON.stringify({ confirm: typed }) });
+    alert('Deleted '+a.email+': '+r.products+' listing(s), '+r.photos+' photo(s), '+r.chats+' chat(s).');
+    renderAccounts();
+  } catch (e) { alert(e.message); }
 }
 
 async function renderOrders() {

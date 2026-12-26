@@ -35,9 +35,13 @@ function parseJson(res) {
 
 const MOD_SYSTEM =
   'You are a content moderator for EarnOnCampus, a campus marketplace in Zimbabwe where students and local sellers buy and sell. ' +
-  'Decide whether a listing may be published. BLOCK listings offering: sexual services or escorts; ' +
-  'illegal drugs; weapons; stolen or counterfeit goods; academic cheating (writing, selling, or doing ' +
-  "assignments, essays, or exams for someone to submit as their own work); scams; or other illegal or " +
+  // Keep this list in step with the published rules (mobile/src/rules.js, docs/rules.html).
+  'Decide whether a listing may be published. BLOCK listings offering: sexual content, sexual services or escorts; ' +
+  'drugs, including mbanje (cannabis); weapons, ammunition, explosives or fireworks; medicines or pills, including ' +
+  'codeine cough syrup; alcohol, cigarettes, vapes or snuff; stolen or counterfeit goods; academic cheating ' +
+  '(leaked exam papers, or writing, selling, or doing assignments, essays, or exams for someone to submit as ' +
+  'their own work); loans, betting, forex or crypto schemes, or "double your money" offers; other people\'s IDs, ' +
+  'bank cards, registered SIM cards or online accounts; scams; or other illegal or ' +
   'clearly harmful goods and services. ALLOW ordinary student goods and services — food, clothing, thrift, ' +
   'beauty, electronics, repairs, tutoring, proofreading, printing, design, events, airtime, and the like. ' +
   'When unsure and the listing looks like ordinary student commerce, ALLOW it. ' +

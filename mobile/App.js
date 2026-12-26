@@ -64,7 +64,11 @@ function Tabs() {
     <Tab.Navigator
       tabBarPosition="bottom"
       screenOptions={{
-        swipeEnabled: true,
+        // No swiping between bottom tabs: on Android the pager takes every
+        // sideways swipe, so the category strip, the shops row and the
+        // "more from this shop" row couldn't scroll. Tapping a tab still
+        // slides to it. (The Sell tab's own Products/Orders/... pager still swipes.)
+        swipeEnabled: false,
         tabBarShowIcon: false,
         tabBarActiveTintColor: colors.ink,
         tabBarInactiveTintColor: colors.muted,

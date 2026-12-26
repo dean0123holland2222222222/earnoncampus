@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native'
+import { Alert, KeyboardAvoidingView, Linking, ScrollView, StyleSheet, View } from 'react-native'
 import { useNavigationState } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuth } from '../auth'
+import { RULES_URL } from '../config'
 import { planLine, usePlan } from '../plan'
+import { BANNED, RULES_VERSION } from '../rules'
 import { PageHeader } from '../store-ui'
 import { Button, Field, Text } from '../ui'
 import { colors, radius, space } from '../theme'
@@ -46,11 +48,13 @@ function Register({ onBack }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
+  const openRules = () => Linking.openURL(RULES_URL).catch(() => Alert.alert('Could not open', RULES_URL))
+
   const submit = async () => {
     setError(null)
     if (!name.trim()) { setError('Give your shop a name.'); return }
     setBusy(true)
-    try { await createShop(name.trim()) } catch (e) { setError(e.message); setBusy(false) }
+    try { await createShop(name.trim(), RULES_VERSION) } catch (e) { setError(e.message); setBusy(false) }
   }
 
   return (
@@ -72,13 +76,24 @@ function Register({ onBack }) {
 
         <View style={styles.price}>
           <Text variant="heading">{planLine(plan)}</Text>
-          <Text variant="caption" style={{ marginTop: space.xs }}>
-            Nothing is charged automatically. If you stop, your shop is hidden and you can still buy.
-          </Text>
+        </View>
+
+        <View style={styles.rules}>
+          <Text variant="bodyStrong">What you can’t sell</Text>
+          {BANNED.map((item) => (
+            <View key={item} style={styles.rule}>
+              <Text variant="caption" color={colors.danger} style={styles.ruleMark}>✕</Text>
+              <Text variant="caption" style={{ flex: 1 }}>{item}</Text>
+            </View>
+          ))}
+          <Text variant="caption" color={colors.accent} onPress={openRules} accessibilityRole="link" style={{ marginTop: space.sm }}>Read all the rules</Text>
         </View>
 
         <Field label="Shop name" value={name} onChangeText={(v) => { setName(v); setError(null) }} placeholder="e.g. Tariro's Snacks" maxLength={80} autoCapitalize="words" />
         {error ? <Text variant="caption" color={colors.danger} style={{ marginBottom: space.md }}>{error}</Text> : null}
+        <Text variant="caption" style={{ marginBottom: space.md }}>
+          By opening a shop, you agree to the EarnOnCampus rules. Listings that break them are removed, and shops can be hidden.
+        </Text>
         <Button title="Open my shop" loading={busy} onPress={submit} />
         <Button title="Not now, I’m just buying" variant="ghost" disabled={busy} onPress={onBack} style={{ marginTop: space.xs }} />
       </ScrollView>
@@ -90,5 +105,8 @@ const styles = StyleSheet.create({
   wrap: { paddingHorizontal: space.xl, paddingTop: space.xl },
   point: { flexDirection: 'row', gap: space.md },
   icon: { fontSize: 20, lineHeight: 25, width: 28 },
-  price: { backgroundColor: colors.accentWash, borderRadius: radius.md, padding: space.lg, marginTop: space.xl, marginBottom: space.xl },
+  price: { backgroundColor: colors.accentWash, borderRadius: radius.md, padding: space.lg, marginTop: space.xl },
+  rules: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.rule, borderRadius: radius.md, padding: space.lg, marginTop: space.md, marginBottom: space.xl, gap: space.xs },
+  rule: { flexDirection: 'row', gap: space.sm },
+  ruleMark: { width: 14 },
 })

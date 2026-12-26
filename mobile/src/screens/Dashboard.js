@@ -783,9 +783,11 @@ const AI_PROBLEMS = {
 }
 
 // ── Plan / subscription (seller pays the platform) ──────────────────────────
-// Status only. Google Play doesn't let an app tell people to pay for a digital
-// subscription outside Play Billing, so nothing here may say how or where to
-// pay: no EcoCash number, no "send proof". That happens outside the app.
+// Status only. Sellers pay EarnOnCampus outside the app, and Google Play doesn't
+// let an app point people to a payment that bypasses Play Billing. So nothing
+// here may show the price or say how or where to pay: no price, no EcoCash
+// number, no "send proof", no contact button next to the plan. The server
+// unlocks shops paid for outside; this page only reports what it says.
 function PlanPanel() {
   const { seller } = useAuth()
   const [info, setInfo] = useState(null)
@@ -795,7 +797,6 @@ function PlanPanel() {
   }, [])
   useEffect(() => { load() }, [load])
 
-  const price = info ? money(info.price) : '$5'
   const opWhatsapp = info?.operatorWhatsapp
 
   const expires = info?.planExpiresAt || seller.planExpiresAt
@@ -847,13 +848,6 @@ function PlanPanel() {
               ? 'Your plan is active, but buyers can’t see your shop until your ID is verified. Upload it in Settings → Verification.'
               : 'Your plan has ended, so buyers can’t see your shop. Your products and orders are saved, and you can still buy.'}
         </Text>
-      </Card>
-
-      <Card style={{ marginTop: 12 }}>
-        <Text style={styles.itemName}>EarnOnCampus Seller — {price} a month</Text>
-        <Text style={[styles.muted, { marginTop: 4 }]}>Keeps your shop live, with unlimited products and orders to your WhatsApp.</Text>
-        <Text style={[styles.muted, { marginTop: 12 }]}>Plans aren’t sold in the app, and nothing is charged automatically.</Text>
-        {opWhatsapp ? <Button title="Get help" variant="quiet" onPress={contactUs} style={{ marginTop: space.md }} /> : null}
       </Card>
     </ScrollView>
   )

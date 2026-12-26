@@ -273,7 +273,7 @@ const REPORT_REASONS = [
   { key: 'scam', label: 'Scam or fraud' },
   { key: 'not-as-described', label: 'Not as described' },
   { key: 'offensive', label: 'Offensive content' },
-  { key: 'illegal', label: 'Illegal items' },
+  { key: 'illegal', label: 'Banned or illegal item' },
   { key: 'other', label: 'Something else' },
 ]
 

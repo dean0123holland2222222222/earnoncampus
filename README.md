@@ -59,13 +59,29 @@ in development, and publish to the Google Play Store via EAS.
   `/admin` console. New sellers get a 14-day free trial, or longer during the
   launch offer: every shop is free until `FREE_UNTIL` (default 2027-03-15, end of
   that day in Zimbabwe). The ID is still due after 14 days.
+- **This happens outside the app, always.** Google Play requires its own billing
+  for paid features inside an app, so the app never shows the price, never says
+  how or where to pay, and has no button that leads to paying. You reach sellers
+  yourself (WhatsApp, in person) and extend them in `/admin`; the app only
+  reports whether the shop is live. Keep it that way in every change.
 
 ## Moderation
+
+The rules (what can't be sold, and how people treat each other) are in
+`mobile/src/rules.js` and `docs/rules.html` (served at `/legal/rules.html`).
+Signing up and opening a shop both say that the user agrees to them, and the
+server records the rules version each seller agreed to (`rulesAccepted`).
+Keep the two lists, and the moderation prompt in `server/ai.js`, the same.
 
 Listing text is checked by Claude before it goes live (`server/ai.js`), which is
 skipped when `ANTHROPIC_API_KEY` is unset. Buyers can report a shop from the
 store screen, and reports appear in the `/admin` console, where you can remove a
 single listing or suspend a whole seller.
+
+The admin **Accounts** tab lists every account, buyers included, and deletes one
+once you type its email: use it for test accounts and for deletion requests sent by
+email. It removes exactly what "Delete my account" in the app removes (shop,
+listings and their photos, ID photo, chats; orders stay without names).
 
 ## Security notes
 

@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api } from '../api'
 import { useAuth } from '../auth'
+import { RULES_URL } from '../config'
 import { planLine, usePlan } from '../plan'
 import { Button, Field, Text } from '../ui'
 import { colors, radius, space } from '../theme'
@@ -132,6 +133,12 @@ export default function AuthScreen({ intent = 'sell', embedded = false }) {
         {error ? <Text variant="caption" color={colors.danger} style={{ marginBottom: space.md }}>{error}</Text> : null}
 
         <Button title={cta[mode]} loading={loading} onPress={submit} style={{ marginTop: space.sm }} />
+        {mode === 'register' ? (
+          <Text variant="caption" center style={{ marginTop: space.md }}>
+            By creating an account, you agree to the{' '}
+            <Text variant="caption" color={colors.accent} accessibilityRole="link" onPress={() => Linking.openURL(RULES_URL).catch(() => Alert.alert('Could not open', RULES_URL))}>EarnOnCampus rules</Text>.
+          </Text>
+        ) : null}
 
         {mode === 'login' && <Link onPress={() => go('forgot')}>Forgot password?</Link>}
         {mode === 'forgot' && <Link onPress={() => go('reset')}>I already have a code</Link>}

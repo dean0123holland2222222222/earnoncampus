@@ -43,3 +43,4 @@ export const APP_LINK = 'https://play.google.com/store/apps/details?id=zw.co.ear
 // live with every deploy (no separate GitHub Pages step).
 export const PRIVACY_URL = `${PROD_API_URL}/legal/privacy.html`
 export const DELETE_ACCOUNT_URL = `${PROD_API_URL}/legal/delete-account.html`
+export const RULES_URL = `${PROD_API_URL}/legal/rules.html`

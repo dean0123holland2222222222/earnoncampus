@@ -82,11 +82,23 @@ install it directly (they may need to allow "install from unknown sources").
 5. **Data safety form** — declare what the app actually collects, or the listing
    can be pulled later: email address, name, phone number, physical address
    (delivery), photos, approximate location (seller shop pin), app interactions,
-   and **government ID / student ID photos** (collected for seller verification,
+   **in-app messages** (the Inbox chats), **purchase history** (orders, and the
+   EcoCash code a buyer may type after paying), and **government ID / student ID photos** (collected for seller verification,
    stored privately, kept while the account exists). Play treats ID documents as
    sensitive, so the listing and policy must both describe why you collect them.
    Say data is encrypted in transit, that users can request deletion, and paste
    the deletion URL from step 2.
+6. **Before review**, so the app isn't rejected:
+   - **App access:** give Google a test buyer login and a test seller login (the
+     seller's ID approved in `/admin`), both on the live server.
+   - **Rules:** they are at `/legal/rules.html`; the app links to them at sign-up,
+     on Start selling and in the You tab.
+   - **Target audience:** 18 and over (younger groups bring in the Families rules).
+     Content rating: users interact and share content. Financial features: none.
+   - **No seller price in the app.** Sellers pay outside the app (see the README),
+     so the app, the listing and its screenshots must not show the  or how to pay.
+   - Have a few real shops live before going to production: an empty marketplace
+     can be rejected as having too little content.
 
 ---
 

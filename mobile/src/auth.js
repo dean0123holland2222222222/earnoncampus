@@ -51,8 +51,9 @@ export function AuthProvider({ children }) {
     await persist(token, seller)
   }
 
-  async function createShop(businessName) {
-    const { seller } = await api('/me/shop', { method: 'POST', auth: true, body: { businessName } })
+  // rules: the RULES_VERSION the seller agreed to by opening the shop.
+  async function createShop(businessName, rules) {
+    const { seller } = await api('/me/shop', { method: 'POST', auth: true, body: { businessName, rules } })
     setSeller(seller)
   }
 
